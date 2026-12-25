@@ -49,7 +49,7 @@ export function createSarvamTts(opts: Options & { speaker?: string }): TextToSpe
         body: JSON.stringify({
           text,
           language_code: voice?.language ?? 'hi-IN',
-          model: 'bulbul:v4-flash',
+          model: voice?.model ?? 'bulbul:v4-flash',
           speaker: voice?.speaker || opts.speaker || 'roopa_hi_companion',
           output_audio_codec: 'mp3',
         }),

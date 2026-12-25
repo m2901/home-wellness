@@ -82,10 +82,12 @@ test('an emergency card is shown at once, and other cards wait for their transla
 });
 
 test('plain danger words in each language', () => {
-  for (const text of ['நெஞ்சு வலிக்குது', 'மூச்சு விட முடியல', 'আমার বুকে ব্যথা করছে', 'পড়ে গেছি', 'পড়ে গেছি'.normalize('NFD'), 'শ্বাস নিতে পারছি না', 'माझ्या छातीत दुखतंय', 'आई पडली', 'ఛాతీ నొప్పి గా ఉంది', 'ఊపిరి ఆడటం లేదు', 'గుండెల్లో నొప్పి']) assert.ok(saysDanger(text), text);
-  for (const text of [DOCTOR, 'আজ ভালো আছি', 'आज जेवण छान झालं', 'ఈ రోజు బాగుంది', 'आज का दिन अच्छा रहा']) assert.ok(!saysDanger(text), text);
-  for (const text of ['I fell down', 'I have chest pain', 'I can’t breathe', 'My leg is bleeding']) assert.ok(findDangers(text).length, text);
-  assert.deepEqual(findDangers('I fell asleep early'), []);
+  for (const text of ['நெஞ்சு வலிக்குது', 'மூச்சு விட முடியல', 'আমার বুকে ব্যথা করছে', 'পড়ে গেছি', 'পড়ে গেছি'.normalize('NFD'), 'শ্বাস নিতে পারছি না', 'माझ्या छातीत दुखतंय', 'आई पडली', 'ఛాతీ నొప్పి గా ఉంది', 'ఊపిరి ఆడటం లేదు', 'గుండెల్లో నొప్పి',
+    'મને છાતીમાં દુખાવો થાય છે', 'મમ્મી પડી ગયા', 'ನನಗೆ ಎದೆ ನೋವು', 'ಉಸಿರಾಡೋಕೆ ಆಗ್ತಿಲ್ಲ', 'എനിക്ക് നെഞ്ചുവേദന', 'നെഞ്ചില്\u200d വേദന', 'ശ്വാസം മുട്ടുന്നു', 'ਮੇਰੀ ਛਾਤੀ ਵਿੱਚ ਦਰਦ ਹੈ', 'ਸਾਹ ਨਹੀਂ ਆ ਰਿਹਾ', 'ਖੂਨ ਨਿਕਲ ਰਿਹਾ', 'ମୋ ଛାତିରେ ଯନ୍ତ୍ରଣା', 'ନିଶ୍ୱାସ ନେଇ ପାରୁନି',
+    'ನನಗೆ ಎದೆಯ ಭಾಗದಲ್ಲಿ ನೋವು ಇದೆ', 'ಅಪ್ಪ ಪ್ರಜ್ಞಾಹೀನರಾಗಿದ್ದಾರೆ', 'ശ്വസിക്കാൻ സാധിക്കുന്നില്ല', 'ഞാൻ വീണുപോയി', 'അച്ഛന് ബോധമില്ല', 'ମୁଁ ନିଃଶ୍ୱାସ ପ୍ରଶ୍ୱାସ ନେଇପାରୁନାହିଁ']) assert.ok(saysDanger(text), text);
+  for (const text of [DOCTOR, 'আজ ভালো আছি', 'आज जेवण छान झालं', 'ఈ రోజు బాగుంది', 'মনে পড়ে গেছে', 'મને ખબર પડી ગઈ', 'આજે મજા આવી', 'ಇಂದು ಚೆನ್ನಾಗಿತ್ತು', 'ഇന്ന് സുഖമാണ്', 'ਅੱਜ ਠੀਕ ਹਾਂ', 'ଆଜି ଭଲ ଅଛି', 'आज का दिन अच्छा रहा']) assert.ok(!saysDanger(text), text);
+  for (const text of ['I fell down', 'I have chest pain', 'I can’t breathe', 'My leg is bleeding', 'Blood is coming out']) assert.ok(findDangers(text).length, text);
+  for (const text of ['I fell asleep early', 'The blood test report is coming tomorrow']) assert.deepEqual(findDangers(text), []);
 });
 
 test('rules read the English that translations come back as', () => {
@@ -123,7 +125,8 @@ test('regional languages need the translator; English and Hinglish never use it'
 test('options keep their names, on screen and aloud', async () => {
   const { wording } = setUp();
   const item = { id: '1', day: TODAY, from: 'butler', kind: 'voice' as const, text: 'Which one?', options: [{ name: 'Apollo Hospital', detail: '' }, { name: 'Max Saket', detail: '' }] };
-  assert.deepEqual(await spokenIn(item, 'te', wording), { text: 'te:Which one? 1: Apollo Hospital. 2: Max Saket.', code: 'te-IN', voice: 'sravani_te_companion' });
+  assert.deepEqual(await spokenIn(item, 'te', wording), { text: 'te:Which one? 1: Apollo Hospital. 2: Max Saket.', code: 'te-IN', voice: 'sravani_te_companion', model: undefined });
+  assert.equal((await spokenIn(item, 'pa', wording))!.model, 'bulbul:v3');
   assert.equal(await spokenIn(item, 'hi', wording), null);
 });
 

@@ -7,8 +7,8 @@ import type { Item } from './world.ts';
 type Regional = {
   /** In its own script, for the picker. */
   name: string; code: string;
-  /** A female Bulbul v4 voice. */
-  voice: string;
+  /** A female Bulbul voice: v4, unless a model is given. */
+  voice: string; model?: string;
   /** Danger, in case the translation fails or softens it. Only the plainest ways to say it. */
   danger: RegExp;
 };
@@ -16,18 +16,31 @@ export const REGIONAL = {
   ta: { name: 'தமிழ்', code: 'ta-IN', voice: 'nila_ta_customer',
     danger: /(?:நெஞ்சு|மார்பு|நெஞ்சில்|மார்பில்)\s*வலி|மூச்சு\s*(?:விட\s*முடிய|திணற|வரல|வரவில்லை)|மயங்கி|மயக்கம்|மாரடைப்பு|பக்கவாதம்|கீழே\s*விழுந்|ரத்தம்\s*(?:வருது|கொட்ட|நிக்கல)|தற்கொலை|காப்பாத்து|காப்பாற்று|ஆம்புலன்ஸ்/u },
   bn: { name: 'বাংলা', code: 'bn-IN', voice: 'roopa_bn_conversational',
-    danger: /বুকে\s*(?:খুব\s*)?(?:ব্যথা|ব্যাথা|যন্ত্রণা)|শ্বাস\s*(?:কষ্ট|নিতে\s*(?:পারছি|পারছে|কষ্ট))|শ্বাসকষ্ট|অজ্ঞান|হার্ট\s*অ্যাটাক|স্ট্রোক|পড়ে\s*(?:গেছি|গেছে|গিয়েছি|গিয়েছে|গেলাম)|রক্ত\s*(?:পড়ছে|বের\s*হচ্ছে|বন্ধ\s*হচ্ছে\s*না)|আত্মহত্যা|বাঁচাও|অ্যাম্বুলেন্স/u },
+    danger: /বুকে\s*(?:খুব\s*)?(?:ব্যথা|ব্যাথা|যন্ত্রণা)|শ্বাস\s*(?:কষ্ট|নিতে\s*(?:পারছি|পারছে|কষ্ট))|শ্বাসকষ্ট|অজ্ঞান|হার্ট\s*অ্যাটাক|স্ট্রোক|(?<!মনে\s*)পড়ে\s*(?:গেছি|গেছে|গিয়েছি|গিয়েছে|গেলাম)|রক্ত\s*(?:পড়ছে|বের\s*হচ্ছে|বন্ধ\s*হচ্ছে\s*না)|আত্মহত্যা|বাঁচাও|অ্যাম্বুলেন্স/u },
   mr: { name: 'मराठी', code: 'mr-IN', voice: 'ishita_mr_conversational',
     danger: /छातीत\s*(?:खूप\s*)?(?:दुख|कळ)|श्वास\s*(?:घेता\s*येत\s*नाही|घ्यायला\s*त्रास|लागतोय)|बेशुद्ध|हृदयविकार|हार्ट\s*अ[ॅटै]|अर्धांगवायू|(?:मी|आई|बाबा)\s*(?:खाली\s*)?पडल[ोेीा]|रक्त\s*(?:वाहत|थांबत\s*नाही)|आत्महत्या|वाचवा|रुग्णवाहिका/u },
   te: { name: 'తెలుగు', code: 'te-IN', voice: 'sravani_te_companion',
     danger: /(?:ఛాతీ|ఛాతి|ఛాతీలో|ఛాతిలో|గుండె|గుండెల్లో|గుండెలో)\s*నొప్పి|ఊపిరి\s*(?:ఆడ|అంద|తీసుకోలే)|స్పృహ|గుండెపోటు|పక్షవాతం|కింద\s*పడ|రక్తం\s*(?:కారు|వస్తో|ఆగడం)|ఆత్మహత్య|కాపాడ|అంబులెన్స్/u },
+  gu: { name: 'ગુજરાતી', code: 'gu-IN', voice: 'pooja_gu_conversational',
+    danger: /છાતીમાં\s*(?:બહુ\s*|ખૂબ\s*)?(?:દુખ|દુઃખ|દર્દ)|શ્વાસ\s*(?:નથી|લેવામાં|લેવાતો|ચડ|રૂંધા)|બેભાન|બેહોશ|હાર્ટ\s*એટેક|હૃદયરોગનો\s*હુમલો|લકવો|(?:હું|પપ્પા|મમ્મી|નીચે|લપસીને)\s*પડી\s*ગ|લોહી\s*(?:નીકળ|વહે|વહી|બંધ\s*નથી)|આત્મહત્યા|બચાવો|એમ્બ્યુલન્સ/u },
+  kn: { name: 'ಕನ್ನಡ', code: 'kn-IN', voice: 'chaitra_kn_conversation',
+    danger: /ಎದೆ(?:ಯಲ್ಲಿ|ಯ\s*ಭಾಗದಲ್ಲಿ)?\s*(?:ತುಂಬಾ\s*)?ನೋವ|ಉಸಿರಾ(?:ಡಲು|ಡೋಕೆ|ಡಕ್ಕೆ|ಟದ)\s*(?:ಆಗ|ಕಷ್ಟ|ತೊಂದರೆ|ಸಾಧ್ಯ)|ಉಸಿರು\s*(?:ಕಟ್ಟ|ಬರ್ತಿಲ್ಲ)|ಪ್ರಜ್ಞೆ\s*(?:ತಪ್ಪ|ಇಲ್ಲ)|ಪ್ರಜ್ಞಾಹೀನ|ಹೃದಯಾಘಾತ|ಹಾರ್ಟ್\s*ಅಟ್ಯಾಕ್|ಪಾರ್ಶ್ವವಾಯು|(?:ಕೆಳಗೆ|ಜಾರಿ)\s*ಬಿದ್ದ|ರಕ್ತ\s*(?:ಬರ್ತ|ಬರುತ್ತ|ಹೊರಬರು|ಸುರಿ|ನಿಲ್ಲ)|ಆತ್ಮಹತ್ಯೆ|ಕಾಪಾಡಿ|ಆ[ಂಮ್]+ಬ್?ಯ?ುಲೆನ್ಸ್/u },
+  ml: { name: 'മലയാളം', code: 'ml-IN', voice: 'anagha_ml_companion',
+    danger: /നെഞ്ച(?:ു|്|ിൽ)?\s*(?:നല്ല\s*)?വേദന|ശ്വാസം\s*(?:മുട്ട|കിട്ടു|എടുക്കാൻ|വിടാൻ)|ശ്വസിക്കാൻ\s*(?:കഴിയ|പറ്റ|സാധിക്ക|ബുദ്ധിമുട്ട)|ബോധം\s*(?:പോയ|പോയി|കെട്ട|ഇല്ല)|ബോധമില്ല|ഹൃദയാഘാത|ഹാർട്ട്\s*അറ്റാക്ക്|പക്ഷാഘാത|(?:വഴുതി|താഴെ)\s*വീണ|വീണുപോയ|(?:ചോര|രക്തം)\s*(?:വരു|ഒഴുക|നിൽക്കു)|ആത്മഹത്യ|രക്ഷിക്ക|ആംബുലൻസ്/u },
+  // Bulbul v4 has no Punjabi voice that is clearly a woman's.
+  pa: { name: 'ਪੰਜਾਬੀ', code: 'pa-IN', voice: 'ishita', model: 'bulbul:v3',
+    danger: /ਛਾਤੀ\s*(?:(?:ਵਿੱਚ|ਵਿਚ|['’]?ਚ)\s*)?(?:ਬਹੁਤ\s*)?(?:ਦਰਦ|ਪੀੜ)|ਸਾਹ\s*(?:ਨਹੀਂ|ਲੈਣ|ਚੜ੍ਹ|ਔਖਾ|ਘੁੱਟ)|ਬੇਹੋਸ਼|ਹਾਰਟ\s*ਅਟੈਕ|ਦਿਲ\s*ਦਾ\s*ਦੌਰਾ|ਅਧਰੰਗ|(?:ਮੈਂ|ਪਾਪਾ|ਮੰਮੀ|ਹੇਠਾਂ|ਤਿਲਕ\s*ਕੇ)\s*ਡਿੱਗ|ਖ਼?ੂਨ\s*(?:ਵਗ|ਵਹਿ|ਨਿਕਲ|ਨਹੀਂ\s*ਰੁਕ)|ਖ਼?ੁਦਕੁਸ਼ੀ|ਬਚਾਓ|ਐਂਬੂਲੈਂਸ/u },
+  od: { name: 'ଓଡ଼ିଆ', code: 'od-IN', voice: 'rashmita_or_companion',
+    danger: /ଛାତି(?:ରେ)?\s*(?:ବହୁତ\s*)?(?:ଯନ୍ତ୍ରଣା|ବିନ୍ଧ|କଷ୍ଟ|ବ୍ୟଥା|ଦରଦ)|ନି[ଶଃଶ୍]+[ୱଵବ]ାସ\s*(?:ପ୍ରଶ୍ୱାସ\s*)?(?:ନେଇ|ନେବା|ବନ୍ଦ)|ଅଚେତ|ବେହୋସ|ହାର୍ଟ\s*ଆଟାକ|ହୃଦ୍?ଘାତ|ପକ୍ଷାଘାତ|(?:ତଳେ|ତଳକୁ|ମୁଁ|ଖସି)\s*ପଡ଼ି|ରକ୍ତ\s*(?:ବୋହ|ବାହାର|ବହୁ|ବନ୍ଦ)|ଆତ୍ମହତ୍ୟା|ବଞ୍ଚାଅ|ଆମ୍ବୁଲା?ନ୍ସ/u },
 } satisfies Record<string, Regional>;
 export type RegionalLang = keyof typeof REGIONAL;
 export type Lang = 'en' | 'hi' | RegionalLang;
 export const isRegional = (lang: unknown): lang is RegionalLang => typeof lang === 'string' && Object.hasOwn(REGIONAL, lang);
-// Some Bengali letters can be typed in two ways. Both sides are put in the same form.
-const DANGER = Object.values(REGIONAL).map((l) => new RegExp(l.danger.source.normalize('NFC'), 'u'));
-export const saysDanger = (text: string) => DANGER.some((re) => re.test(text.normalize('NFC')));
+/** Some letters can be typed in two ways, above all in Bengali, Punjabi and Malayalam. This picks one. */
+const CHILLU: Record<string, string> = { 'ണ': 'ൺ', 'ന': 'ൻ', 'ര': 'ർ', 'ല': 'ൽ', 'ള': 'ൾ' };
+const oneForm = (s: string) => s.normalize('NFC').replace(/([ണനരലള])\u0D4D\u200D/g, (_, c: string) => CHILLU[c]).replace(/[\u200B-\u200D]/g, '');
+const DANGER = Object.values(REGIONAL).map((l) => new RegExp(oneForm(l.danger.source), 'u'));
+export const saysDanger = (text: string) => DANGER.some((re) => re.test(oneForm(text)));
 
 /** Throws if it can't. */
 export type Translate = (text: string, from: string, to: string) => Promise<string>;
@@ -135,9 +148,9 @@ export function inTheirLanguage<V extends View>(view: V, wording: Wording) {
 }
 
 /** What the voice reads for a card, and in which language. Null: use the usual Hindi or English wording. */
-export async function spokenIn(item: Item, lang: Lang, wording: Wording): Promise<{ text: string; code: string; voice: string } | null> {
+export async function spokenIn(item: Item, lang: Lang, wording: Wording): Promise<{ text: string; code: string; voice: string; model?: string } | null> {
   if (!isRegional(lang)) return null;
   const text = await wording.get(item.text, lang, sourceOf(item));
   if (!text) return null;
-  return { text: [text, ...(item.options ?? []).map((o, i, all) => (all.length > 1 ? `${i + 1}: ${o.name}.` : `${o.name}.`))].join(' '), code: REGIONAL[lang].code, voice: REGIONAL[lang].voice };
+  return { text: [text, ...(item.options ?? []).map((o, i, all) => (all.length > 1 ? `${i + 1}: ${o.name}.` : `${o.name}.`))].join(' '), code: REGIONAL[lang].code, voice: REGIONAL[lang].voice, model: (REGIONAL[lang] as Regional).model };
 }

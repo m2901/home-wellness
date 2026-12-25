@@ -289,7 +289,7 @@ app.get('/api/speak/:item', async (c) => {
   if (!spoken.has(key)) {
     calls.voice++;
     changed();
-    const audio = tts.speak(text, theirs ? { language: theirs.code, speaker: theirs.voice } : undefined);
+    const audio = tts.speak(text, theirs ? { language: theirs.code, speaker: theirs.voice, model: theirs.model } : undefined);
     spoken.set(key, audio);
     audio.catch(() => spoken.delete(key));
   }

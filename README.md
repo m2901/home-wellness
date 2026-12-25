@@ -45,7 +45,7 @@ Put `SARVAM_API_KEY` in `server/.env` first. Sarvam does the understanding and t
 | Saaras | Turns voice notes into words |
 | Sarvam Vision | Reads photos, PDFs and Word files that someone adds |
 | Bulbul | The helper's voice, with a native voice for each language |
-| Sarvam Translate | Lets each person read, hear and answer in their own language: Tamil, Bengali, Marathi or Telugu, besides Hinglish and English |
+| Sarvam Translate | Lets each person read, hear and answer in their own language: Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil or Telugu, besides Hinglish and English |
 
 Pick a story at the top:
 

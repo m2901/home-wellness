@@ -10,7 +10,7 @@ export interface SpeechToText {
 }
 export interface TextToSpeech {
   /** Reads the text exactly as given. */
-  speak(text: string, voice?: { language: string; speaker: string }): Promise<Audio>;
+  speak(text: string, voice?: { language: string; speaker: string; model?: string }): Promise<Audio>;
 }
 
 /** Messages must never contain transcripts, spoken text or keys: they end up in logs. */
