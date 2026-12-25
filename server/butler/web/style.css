@@ -95,7 +95,7 @@ details { margin-top: 8px; font-size: 14px; } summary { cursor: pointer; font-we
 @keyframes bounce { to { transform: scaleY(.4); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 @media (max-width: 1190px) { .stage { grid-template-columns: repeat(2, minmax(0, 390px)); } .guide { grid-column: 1 / -1; grid-row: 1; padding: 0; display: grid; grid-template-columns: 1.4fr 1fr; } .guide ol { grid-template-columns: 1fr 1fr; } }
-@media (max-width: 760px) { .stage { grid-template-columns: minmax(0, 390px); padding-inline: 16px; } .guide { display: flex; } .guide ol { grid-template-columns: 1fr; } .top { padding-inline: 16px; } }
+@media (max-width: 760px) { .stage { grid-template-columns: minmax(0, 390px); padding-inline: 16px; } .guide { display: flex; grid-row: auto; order: 1; } .guide ol { grid-template-columns: 1fr; } .top { padding-inline: 16px; } }
 .options { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 6px; }
 .say.compose { margin: 0; border-radius: 0; border-width: 1px 0 0; } input[type=file] { padding: 8px; }
 .aarohi { flex: none; position: relative; } .head .aarohi { width: 134px; height: 146px; }
