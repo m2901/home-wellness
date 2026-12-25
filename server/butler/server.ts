@@ -3,22 +3,28 @@
  * everything in memory. With a Sarvam key it uses Sarvam; the switches on the page,
  * or BUTLER_FREE=1, turn that off.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { LlmError } from '../src/llm/llm.ts';
 import { createSarvamEmbed, createSarvamLlm, createSarvamYesNo } from '../src/llm/sarvam.ts';
+import { createSarvamDocs, DOC_TYPES } from '../src/llm/sarvam-docs.ts';
 import { createSarvamStt, createSarvamTts } from '../src/voice/sarvam.ts';
 import type { Audio } from '../src/voice/voice.ts';
 import { sarvamBrain, simpleBrain } from './brain.ts';
 import { REPEATS } from './dates.ts';
-import { createWorld, Problem, RELATIONS } from './world.ts';
+import { CannotRead, pageText, readPage, type Page } from './fetch-page.ts';
+import { createWorld, Problem, RELATIONS, type Source } from './world.ts';
 
 const { SARVAM_API_KEY, SARVAM_SPEAKER, BUTLER_FREE } = process.env;
 const PORT = Number(process.env.BUTLER_PORT ?? 4300);
 const HOSTS = [`localhost:${PORT}`, `127.0.0.1:${PORT}`];
 const MAX_AUDIO = 5 * 1024 * 1024;
+const MAX_FILE = 10 * 1024 * 1024;
+/** Demo 1: Madhav with his father and mother. Demos 2 (wife) and 3 (friends and relatives) come later. */
+const DEMO = { title: 'Demo 1: Papa and Mummy', family: ['suresh', 'seema'], relations: ['Father', 'Mother'] };
+const relations = Object.fromEntries(Object.entries(RELATIONS).filter(([name]) => DEMO.relations.includes(name)));
 
 const on = !!SARVAM_API_KEY && !BUTLER_FREE;
 const use = { mind: on, voice: on };
@@ -34,8 +40,39 @@ const smart = SARVAM_API_KEY ? sarvamBrain({
 const stt = SARVAM_API_KEY ? createSarvamStt({ apiKey: SARVAM_API_KEY }) : null;
 const tts = SARVAM_API_KEY ? createSarvamTts({ apiKey: SARVAM_API_KEY, speaker: SARVAM_SPEAKER }) : null;
 
+const docs = SARVAM_API_KEY ? createSarvamDocs({ apiKey: SARVAM_API_KEY }) : null;
+const files = new Map<string, { data: Uint8Array; name: string; mimeType: string }>();
+/** By content, so the same file is never paid for twice. */
+const documents = new Map<string, Promise<string>>();
+async function read(source: Source): Promise<Page> {
+  if (source.url) return readPage(source.url);
+  const file = files.get(source.file?.id ?? '');
+  if (!file) throw new CannotRead('That file is gone. Please add it again.');
+  if (file.mimeType === 'text/plain') return { title: file.name, text: new TextDecoder().decode(file.data).slice(0, 60_000) };
+  if (!docs || !use.mind) throw new CannotRead('Reading files needs Sarvam. Switch on “Understanding”, or paste a link.');
+  const hash = createHash('sha256').update(file.data).digest('hex');
+  if (!documents.has(hash)) {
+    calls.mind++;
+    const work = docs(file);
+    documents.set(hash, work);
+    work.catch(() => documents.delete(hash));
+  }
+  let text;
+  try {
+    text = await documents.get(hash)!;
+  } catch (why) {
+    calls.failed++;
+    console.error('Sarvam:', why instanceof LlmError ? why.message : (why as Error)?.name);
+    throw new CannotRead('Sarvam couldn’t read that file. Try a clearer photo, or a PDF of up to 20 pages.');
+  }
+  // Tables come back as HTML.
+  text = pageText(text.replace(/\n/g, '<br>')).text;
+  if (!text) throw new CannotRead('I couldn’t find any words in that file. Try a clearer photo.');
+  return { title: file.name, text };
+}
+
 const localToday = () => new Date().toLocaleDateString('en-CA');
-const newWorld = () => createWorld({ today: localToday(), brain: () => (use.mind && smart ? smart : simpleBrain) });
+const newWorld = () => createWorld({ family: DEMO.family, read, today: localToday(), brain: () => (use.mind && smart ? smart : simpleBrain) });
 let world = newWorld();
 const recordings = new Map<string, Audio>();
 /** Kept across "Start over", so the same sentence is never paid for twice. */
@@ -49,7 +86,7 @@ app.use(async (c, next) => {
   // Stops other websites open in the browser from using this server.
   const origin = c.req.header('origin');
   if (!HOSTS.includes(c.req.header('host') ?? '') || (origin && !HOSTS.some((h) => origin === `http://${h}`))) return c.text('Forbidden', 403);
-  if (Number(c.req.header('content-length') ?? 0) > MAX_AUDIO) return c.json({ error: 'That recording is too long.' }, 413);
+  if (Number(c.req.header('content-length') ?? 0) > (c.req.path === '/api/file' ? MAX_FILE : MAX_AUDIO)) return c.json({ error: c.req.path === '/api/file' ? 'That file is too big. The limit is 10 MB.' : 'That recording is too long.' }, 413);
   await next();
   c.header('Cache-Control', 'no-store');
 });
@@ -61,7 +98,7 @@ app.onError((err, c) => {
 
 app.get('/api/state', (c) => c.json({
   ...world.overview(), views: Object.fromEntries((c.req.query('for') ?? '').split(',').filter(Boolean).map((id) => [id, world.view(id)])),
-  relations: RELATIONS, repeats: REPEATS, use, calls, available: !!smart,
+  relations, title: DEMO.title, fileTypes: Object.keys(DOC_TYPES).concat('txt').map((t) => `.${t}`).join(','), repeats: REPEATS, use, calls, available: !!smart,
 }));
 app.get('/api/changes', () => {
   let tell: () => void;
@@ -80,10 +117,19 @@ type Body = Record<string, unknown>;
 const actions: Record<string, (who: string, b: Body) => unknown> = {
   login: (_, b) => world.login(b.phone, b.code, b.name),
   createHome: (who, b) => world.createHome(who, b.name),
-  invite: (who, b) => world.invite(who, b.home, b.to, b.type),
+  invite: (who, b) => {
+    if (!Object.hasOwn(relations, String(b.type))) throw new Problem('Choose how you’re related.');
+    return world.invite(who, b.home, b.to, b.type);
+  },
   respond: (who, b) => world.respond(who, b.home, b.accept),
   act: (who, b) => world.act(who, String(b.item), String(b.choice), b),
   chat: (who, b) => world.chat(who, b.text, typeof b.audio === 'string' ? b.audio : undefined),
+  attach: (who, b) => {
+    const id = String(b.file ?? '');
+    if (b.file && !files.has(id)) throw new Problem('That file is gone. Please add it again.');
+    if (!b.file && !b.url) throw new Problem('Paste a link or choose a file.');
+    return world.attach(who, b.file ? { file: { id, name: files.get(id)!.name } } : { url: String(b.url).trim().slice(0, 2000) }, typeof b.text === 'string' ? b.text : '');
+  },
   call: (who, b) => world.call(who, String(b.do)),
   contact: (who, b) => world.contact(who, String(b.to)),
   details: (who, b) => world.saveDetails(who, b),
@@ -96,7 +142,7 @@ const actions: Record<string, (who: string, b: Body) => unknown> = {
   next: (who) => world.whatsNext(who),
   nextDay: () => world.nextDay(),
   fillIn: () => world.fillIn(),
-  reset: () => { world = newWorld(); recordings.clear(); },
+  reset: () => { world = newWorld(); recordings.clear(); files.clear(); },
   use: (_, b) => {
     if (typeof b.mind === 'boolean') use.mind = b.mind && !!smart;
     if (typeof b.voice === 'boolean') use.voice = b.voice && !!stt;
@@ -133,6 +179,23 @@ app.get('/api/audio/:id', (c) => {
   const audio = recordings.get(id);
   if (!audio || !world.ownsAudio(c.req.query('as') ?? '', id)) return c.notFound();
   return new Response(audio.data, { headers: { 'Content-Type': audio.mimeType } });
+});
+app.post('/api/file', async (c) => {
+  const name = (c.req.query('name') ?? '').replace(/[\p{C}"\\/]/gu, '').slice(-100);
+  const ending = name.split('.').pop()!.toLowerCase();
+  const mimeType = ending === 'txt' ? 'text/plain' : Object.hasOwn(DOC_TYPES, ending) ? DOC_TYPES[ending] : null;
+  if (!mimeType) throw new Problem('Choose a photo (JPG or PNG), a PDF, a Word file (.docx) or a text file.');
+  const data = new Uint8Array(await c.req.arrayBuffer());
+  if (!data.length || data.length > MAX_FILE) throw new Problem('That file is empty or bigger than 10 MB.');
+  const id = randomUUID();
+  files.set(id, { data, name, mimeType });
+  return c.json({ id });
+});
+app.get('/api/file/:id', (c) => {
+  const id = c.req.param('id');
+  const file = files.get(id);
+  if (!file || !world.ownsFile(c.req.query('as') ?? '', id)) return c.notFound();
+  return new Response(new Uint8Array(file.data), { headers: { 'Content-Type': file.mimeType, 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}` } });
 });
 app.post('/api/transcribe/:id', async (c) => {
   const audio = recordings.get(c.req.param('id'));

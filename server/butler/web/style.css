@@ -31,7 +31,7 @@ small { font-size: 14px; color: var(--soft); }
 .phone { position: relative; height: min(780px, calc(100vh - 190px)); min-height: 560px; background: #fff; border: 8px solid #fff; border-radius: 44px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 0 0 1.5px #E7CFC4, 0 16px 36px #a8705430; }
 .phone.two { --me: var(--teal); --pale: #CDEBDF; --mine: #CDEBDF; --tint: #F0F8F5; }
 .head { background: var(--pale); padding: 10px 16px 0 10px; display: flex; gap: 10px; align-items: center; border-radius: 34px 34px 0 0; }
-.head .jadoo { width: 122px; height: 130px; flex: none; margin-bottom: -4px; }
+.head .bulbul { width: 122px; height: 130px; flex: none; margin-bottom: -4px; }
 .head > div { flex: 1; } .head h2 { font-size: 26px; } .head small { color: var(--ink); }
 .head button { background: #ffffffb0; padding: 6px 12px; min-height: 40px; font-size: 14px; align-self: start; margin-top: 8px; }
 .body { flex: 1; overflow-y: auto; padding: 16px 14px; display: flex; flex-direction: column; gap: 12px; overscroll-behavior: contain; }
@@ -76,7 +76,7 @@ details { margin-top: 8px; font-size: 14px; } summary { cursor: pointer; font-we
 .pick { display: flex; flex-wrap: wrap; gap: 8px; } .pick button { min-height: 40px; } .pick button[aria-pressed=true] { background: var(--me); color: #fff; }
 .speak { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 56px; } .speak svg { width: 18px; }
 .track { grid-template-columns: 52px 1fr; align-items: start; } .track .row { margin-top: 8px; } .when { text-align: center; background: var(--pale); border-radius: 14px; padding: 6px 2px; line-height: 1.15; font-size: 14px; } .when b { display: block; font-size: 22px; }
-.welcome { justify-content: center; } .welcome .jadoo { width: 200px; margin: 0 auto; }
+.welcome { justify-content: center; } .welcome .bulbul { width: 200px; margin: 0 auto; }
 .calling { position: absolute; inset: 0; background: var(--pale); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; padding: 24px; }
 .calling .face { width: 110px; height: 110px; font-size: 42px; background: #fff; animation: pulse 1.4s infinite; }
 .calling button { background: #fff; color: var(--ink); } .calling button.end { background: var(--pink); color: #fff; }
@@ -91,17 +91,17 @@ details { margin-top: 8px; font-size: 14px; } summary { cursor: pointer; font-we
 .services label { display: grid; grid-template-columns: 24px 1fr; gap: 8px; font-weight: 400; cursor: pointer; } .services input { width: 20px; min-height: 20px; margin: 2px 0 0; accent-color: var(--plum); }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 12px 20px; border-radius: 14px; z-index: 5; max-width: 90vw; }
 
-.jadoo { display: block; overflow: visible; }
-.jadoo .head-g { transform-origin: 80px 98px; transition: transform .4s; animation: sway 5s ease-in-out infinite; }
-.jadoo .ear { transform-origin: 40px 64px; animation: ear 6s infinite; } .jadoo .ear.r { transform-origin: 120px 64px; animation-delay: .4s; }
-.jadoo .eye { animation: blink 4.5s infinite; transform-origin: center; transform-box: fill-box; }
-.jadoo .pupil { transition: transform .3s; } .jadoo .arm { transform-origin: 101px 107px; }
-.jadoo.listen .head-g { animation: none; transform: rotate(-11deg); } .jadoo.listen .ear.r { animation: none; transform: rotate(-14deg); }
-.jadoo.think .pupil { transform: translate(2px, -5px); }
-.jadoo.talk .mouth { transform-origin: center; transform-box: fill-box; animation: talk .24s infinite alternate; }
-.jadoo.happy { animation: hop .5s ease-in-out 6 alternate; } .jadoo.happy .arm { animation: wave .4s ease-in-out 8 alternate; }
-.jadoo.concern .head-g { animation: none; transform: rotate(5deg) translateY(2px); } .jadoo.concern .ear.l { animation: none; transform: rotate(-24deg); } .jadoo.concern .ear.r { animation: none; transform: rotate(24deg); }
-.jadoo .sparkles path { transform-origin: center; transform-box: fill-box; animation: twinkle 1s ease-in-out infinite alternate; } .jadoo .sparkles path:nth-child(even) { animation-delay: .5s; }
+.bulbul { display: block; overflow: visible; }
+.bulbul .head-g { transform-origin: 80px 98px; transition: transform .4s; animation: sway 5s ease-in-out infinite; }
+.bulbul .ear { transform-origin: 40px 64px; animation: ear 6s infinite; } .bulbul .ear.r { transform-origin: 120px 64px; animation-delay: .4s; }
+.bulbul .eye { animation: blink 4.5s infinite; transform-origin: center; transform-box: fill-box; }
+.bulbul .pupil { transition: transform .3s; } .bulbul .arm { transform-origin: 101px 107px; }
+.bulbul.listen .head-g { animation: none; transform: rotate(-11deg); } .bulbul.listen .ear.r { animation: none; transform: rotate(-14deg); }
+.bulbul.think .pupil { transform: translate(2px, -5px); }
+.bulbul.talk .mouth { transform-origin: center; transform-box: fill-box; animation: talk .24s infinite alternate; }
+.bulbul.happy { animation: hop .5s ease-in-out 6 alternate; } .bulbul.happy .arm { animation: wave .4s ease-in-out 8 alternate; }
+.bulbul.concern .head-g { animation: none; transform: rotate(5deg) translateY(2px); } .bulbul.concern .ear.l { animation: none; transform: rotate(-24deg); } .bulbul.concern .ear.r { animation: none; transform: rotate(24deg); }
+.bulbul .sparkles path { transform-origin: center; transform-box: fill-box; animation: twinkle 1s ease-in-out infinite alternate; } .bulbul .sparkles path:nth-child(even) { animation-delay: .5s; }
 @keyframes twinkle { from { transform: scale(.4) rotate(-20deg); opacity: .4; } }
 @keyframes ear { 0%, 90%, 100% { transform: none; } 95% { transform: rotate(8deg); } }
 @keyframes wave { from { transform: rotate(-95deg); } to { transform: rotate(-125deg); } }
@@ -115,3 +115,5 @@ details { margin-top: 8px; font-size: 14px; } summary { cursor: pointer; font-we
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 @media (max-width: 1190px) { .stage { grid-template-columns: repeat(2, minmax(0, 390px)); } .guide { grid-column: 1 / -1; grid-row: 1; padding: 0; display: grid; grid-template-columns: 1.4fr 1fr; } .guide ol { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 760px) { .stage { grid-template-columns: minmax(0, 390px); padding-inline: 16px; } .guide { display: flex; } .guide ol { grid-template-columns: 1fr; } .top { padding-inline: 16px; } }
+.options { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 6px; }
+.say.compose { margin: 0; border-radius: 0; border-width: 1px 0 0; } input[type=file] { padding: 8px; }

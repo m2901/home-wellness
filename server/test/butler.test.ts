@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { factsFrom, simpleBrain, sarvamBrain } from '../butler/brain.ts';
+import { factsFrom, grounded, simpleBrain, sarvamBrain } from '../butler/brain.ts';
+import { checkUrl, isPublic, pageText, readPage } from '../butler/fetch-page.ts';
+import { createSarvamDocs } from '../src/llm/sarvam-docs.ts';
 import { dueDay, nextRepeat, nextYearly } from '../butler/dates.ts';
 import { retrieve } from '../butler/memory.ts';
 import { followUps } from '../butler/topics.ts';
@@ -48,86 +50,86 @@ test('follow-ups stay on the subject, skip what is known, and stop', () => {
 
 test('retrieval crosses languages and never crosses owners', () => {
   const doc = (id: string, owner: string, text: string) => ({ id, owner, about: 'suresh', text, source: text, day: TODAY });
-  const docs = [doc('1', 'medha', 'दवाई शुरू की है'), doc('2', 'medha', 'Plaster of the roof is going on'), doc('3', 'priya', 'medicine list')];
-  assert.deepEqual(retrieve(docs, { owner: 'medha', text: 'did he get medicine?' }).map((h) => h.id), ['1']);
-  assert.deepEqual(retrieve(docs, { owner: 'medha', text: 'construction kaisa chal raha hai' }).map((h) => h.id), ['2']);
-  assert.deepEqual(retrieve(docs, { owner: 'medha', text: 'cricket' }), []);
+  const docs = [doc('1', 'madhav', 'दवाई शुरू की है'), doc('2', 'madhav', 'Plaster of the roof is going on'), doc('3', 'priya', 'medicine list')];
+  assert.deepEqual(retrieve(docs, { owner: 'madhav', text: 'did he get medicine?' }).map((h) => h.id), ['1']);
+  assert.deepEqual(retrieve(docs, { owner: 'madhav', text: 'construction kaisa chal raha hai' }).map((h) => h.id), ['2']);
+  assert.deepEqual(retrieve(docs, { owner: 'madhav', text: 'cricket' }), []);
 });
 
 test('onboarding by hand: login, home, invitations, dates', async () => {
   const w = start();
-  assert.throws(() => w.login('98000 00001', '000000', 'Medha'), /code/);
-  w.login('98000 00001', '123456', 'Medha');
-  const home = w.createHome('medha', 'Sharmas');
-  w.invite('medha', home, 'suresh', 'Father');
-  w.invite('medha', home, 'anil', 'Uncle');
-  assert.throws(() => w.invite('medha', home, 'suresh', 'Father'), /already/);
-  assert.throws(() => w.contact('medha', 'suresh'), /joined/);
+  assert.throws(() => w.login('98000 00001', '000000', 'Madhav'), /code/);
+  w.login('98000 00001', '123456', 'Madhav');
+  const home = w.createHome('madhav', 'Sharmas');
+  w.invite('madhav', home, 'suresh', 'Father');
+  w.invite('madhav', home, 'anil', 'Uncle');
+  assert.throws(() => w.invite('madhav', home, 'suresh', 'Father'), /already/);
+  assert.throws(() => w.contact('madhav', 'suresh'), /joined/);
   w.respond('suresh', home, true);
   w.respond('anil', home, false);
-  assert.match(texts(w, 'medha'), /Your father has joined Sharmas/);
-  await pick(w, 'medha', 'later');
+  assert.match(texts(w, 'madhav'), /Your father has joined Sharmas/);
+  await pick(w, 'madhav', 'later');
   assert.match(card(w, 'suresh')!.text, /Aapki birthday aur anniversary/);
   await assert.rejects(pick(w, 'suresh', 'save', { birthday: '2999-01-01' }), /birthday/);
   await pick(w, 'suresh', 'save', { birthday: '1958-03-14', anniversary: '' });
-  assert.equal(w.view('medha').me.birthday, null);
+  assert.equal(w.view('madhav').me.birthday, null);
   assert.equal(w.view('suresh').me.birthday, '1958-03-14');
-  assert.match(card(w, 'medha')!.text, /Should I talk to your father and ask about his day/);
+  assert.match(card(w, 'madhav')!.text, /Should I talk to your father and ask about his day/);
 });
 
 test('the whole story from the brief', async () => {
   const w = filled();
-  assert.match(card(w, 'medha')!.text, /Today, 25 December, is your uncle Anil’s birthday/);
+  assert.match(card(w, 'madhav')!.text, /Today, 25 December, is your uncle Anil’s birthday/);
   assert.match(card(w, 'suresh')!.text, /Aaj, 25 December, Anil ki birthday/, 'the whole home is reminded');
   await pick(w, 'suresh', 'later');
-  await pick(w, 'medha', 'voice', { text: 'Happy birthday chacha!' });
-  assert.ok(w.view('anil').feed.some((i) => i.from === 'medha' && i.kind === 'voice'));
+  await pick(w, 'madhav', 'voice', { text: 'Happy birthday chacha!' });
+  assert.ok(w.view('anil').feed.some((i) => i.from === 'madhav' && i.kind === 'voice'));
   await pick(w, 'anil', 'message', { text: 'Dhanyavaad beta' });
-  assert.match(texts(w, 'medha'), /Dhanyavaad beta/);
+  assert.match(texts(w, 'madhav'), /Dhanyavaad beta/);
 
-  assert.match(card(w, 'medha')!.text, /talk to your father/);
-  await pick(w, 'medha', 'yes');
-  assert.match(card(w, 'suresh')!.text, /^Medha /);
+  assert.match(card(w, 'madhav')!.text, /talk to your father/);
+  await pick(w, 'madhav', 'yes');
+  assert.match(card(w, 'suresh')!.text, /^Madhav /);
   assert.deepEqual(card(w, 'suresh')!.choices!.map((c) => c.id), ['call', 'voice', 'message', 'later']);
   await pick(w, 'suresh', 'voice', { text: DAD_SAYS });
-  assert.ok(w.view('medha').feed.some((i) => i.from === 'suresh' && i.kind === 'voice' && i.text === DAD_SAYS));
+  assert.ok(w.view('madhav').feed.some((i) => i.from === 'suresh' && i.kind === 'voice' && i.text === DAD_SAYS));
   assert.match(card(w, 'suresh')!.text, /wajah/);
   await pick(w, 'suresh', 'voice', { text: 'thodi kamzori thi' });
   assert.match(card(w, 'suresh')!.text, /Doctor ne kya kaha/);
   await pick(w, 'suresh', 'voice', { text: 'aaram karne ko kaha, bas' });
 
   assert.equal(card(w, 'suresh'), undefined);
-  for (const who of ['medha', 'suresh']) assert.equal(w.view(who).feed.filter((i) => i.kind === 'summary').length, 1);
-  const topics = card(w, 'medha')!;
+  for (const who of ['madhav', 'suresh']) assert.equal(w.view(who).feed.filter((i) => i.kind === 'summary').length, 1);
+  const topics = card(w, 'madhav')!;
   assert.match(topics.text, /something else/);
   assert.ok(topics.choices!.some((c) => c.id === 'food'));
-  await pick(w, 'medha', 'food');
-  assert.match(card(w, 'medha')!.text, /call your father, or send a voice message about food/);
-  await pick(w, 'medha', 'later');
+  await pick(w, 'madhav', 'food');
+  assert.match(card(w, 'madhav')!.text, /call your father, or send a voice message about food/);
+  await pick(w, 'madhav', 'later');
 
-  w.addTrack('medha', { who: 'suresh', name: 'construction of my home', date: TODAY, repeat: 'alternate' });
-  assert.match(card(w, 'medha')!.text, /about construction of my home/);
-  await pick(w, 'medha', 'butler');
+  w.addTrack('madhav', { who: 'suresh', name: 'construction of my home', date: TODAY, repeat: 'alternate' });
+  assert.match(card(w, 'madhav')!.text, /about construction of my home/);
+  await pick(w, 'madhav', 'butler');
   await pick(w, 'suresh', 'message', { text: 'Plaster chal raha hai, bas' });
-  await pick(w, 'medha', 'later');
+  await pick(w, 'madhav', 'later');
 
-  await w.chat('medha', 'Papa ki report kab aayegi?');
-  const answer = w.view('medha').feed.at(-1)!;
+  await w.chat('madhav', 'Papa ki report kab aayegi?');
+  const answer = w.view('madhav').feed.at(-1)!;
   assert.match(answer.text, /26 December/);
   assert.ok(answer.sources!.some((s) => s.source === DAD_SAYS));
 
   w.nextDay();
-  const reminder = card(w, 'medha')!;
+  const reminder = card(w, 'madhav')!;
   assert.match(reminder.text, /Your father’s blood test report is due today, 26 December/);
   assert.deepEqual(reminder.choices!.map((c) => c.id), ['call', 'voice', 'message', 'butler', 'later']);
   assert.match(texts(w, 'suresh'), /aaj, 26 December: blood test report/);
-  await pick(w, 'medha', 'butler');
+  await pick(w, 'madhav', 'butler');
   assert.match(card(w, 'suresh')!.text, /Report aa gayi/);
   await pick(w, 'suresh', 'voice', { text: 'Report aa gayi, sab normal hai' });
-  assert.match(texts(w, 'medha'), /report is normal/);
+  assert.match(texts(w, 'madhav'), /report is normal/);
 
   w.nextDay();
-  assert.match(texts(w, 'medha').split('\n').at(-1)!, /construction of my home/);
+  assert.match(texts(w, 'madhav').split('\n').at(-1)!, /construction of my home/);
   // Nobody else learned any of it.
   for (const who of ['priya', 'seema', 'anil', 'meena']) assert.doesNotMatch(texts(w, who) + JSON.stringify(w.view(who).memories), /blood|doctor/i);
 });
@@ -135,42 +137,42 @@ test('the whole story from the brief', async () => {
 test('danger words stop the questions and ask for a call', async () => {
   const w = filled();
   await pick(w, 'suresh', 'later');
-  await pick(w, 'medha', 'later');
-  await pick(w, 'medha', 'yes');
+  await pick(w, 'madhav', 'later');
+  await pick(w, 'madhav', 'yes');
   await pick(w, 'suresh', 'voice', { text: 'seene mein bahut dard ho raha hai' });
   assert.equal(card(w, 'suresh'), undefined);
   assert.match(texts(w, 'suresh'), /112/);
-  assert.match(card(w, 'medha')!.text, /call your father now/);
-  assert.equal(w.view('medha').call, null, 'a call is never placed by itself');
+  assert.match(card(w, 'madhav')!.text, /call your father now/);
+  assert.equal(w.view('madhav').call, null, 'a call is never placed by itself');
 });
 
 test('cards: once only, own cards only, and never empty', async () => {
   const w = filled();
-  const c = card(w, 'medha')!;
+  const c = card(w, 'madhav')!;
   await assert.rejects(w.act('priya', c.id, 'later'), /no longer/);
-  await assert.rejects(w.act('medha', c.id, 'voice', { text: '  ' }), /first/);
-  await assert.rejects(w.act('medha', c.id, 'hack'), /choices/);
-  await w.act('medha', c.id, 'later');
-  await assert.rejects(w.act('medha', c.id, 'later'), /already/);
+  await assert.rejects(w.act('madhav', c.id, 'voice', { text: '  ' }), /first/);
+  await assert.rejects(w.act('madhav', c.id, 'hack'), /choices/);
+  await w.act('madhav', c.id, 'later');
+  await assert.rejects(w.act('madhav', c.id, 'later'), /already/);
 });
 
 test('calls ring, and the butler remembers what was said', async () => {
   const w = filled();
-  await pick(w, 'medha', 'call');
-  assert.deepEqual(w.view('anil').call, { state: 'ringing', mine: false, name: 'Medha' });
+  await pick(w, 'madhav', 'call');
+  assert.deepEqual(w.view('anil').call, { state: 'ringing', mine: false, name: 'Madhav' });
   w.call('anil', 'accept');
-  w.call('medha', 'end');
+  w.call('madhav', 'end');
   assert.equal(w.view('anil').call, null);
-  await pick(w, 'medha', 'note', { text: 'Kal doctor ke paas jaana hai' });
-  assert.equal(w.view('medha').memories[0].due, '2026-12-26');
+  await pick(w, 'madhav', 'note', { text: 'Kal doctor ke paas jaana hai' });
+  assert.equal(w.view('madhav').memories[0].due, '2026-12-26');
 });
 
 test('reminders by chat', async () => {
   const w = filled();
-  await w.chat('medha', 'Remind me tomorrow to call the bank');
-  assert.match(w.view('medha').feed.at(-1)!.text, /26 December: call the bank/);
+  await w.chat('madhav', 'Remind me tomorrow to call the bank');
+  assert.match(w.view('madhav').feed.at(-1)!.text, /26 December: call the bank/);
   w.nextDay();
-  assert.match(card(w, 'medha')!.text, /call the bank/);
+  assert.match(card(w, 'madhav')!.text, /call the bank/);
 });
 
 test('smart brain: health questions come from code, dates survive, failures fall back', async () => {
@@ -206,17 +208,17 @@ test('tracks: a voice note becomes a dated reminder', () => {
 test('tracks: dates are required, can be moved, and fire on the day', async () => {
   const w = filled();
   const bill = { name: 'pay the bill', repeat: 'once' };
-  assert.throws(() => w.addTrack('medha', { ...bill, date: '' }), /date/);
-  assert.throws(() => w.addTrack('medha', { ...bill, date: '2026-12-24' }), /passed/);
-  w.addTrack('medha', { ...bill, date: '2026-12-30' });
-  const track = w.view('medha').upcoming.find((u) => u.text === 'Pay the bill')!;
+  assert.throws(() => w.addTrack('madhav', { ...bill, date: '' }), /date/);
+  assert.throws(() => w.addTrack('madhav', { ...bill, date: '2026-12-24' }), /passed/);
+  w.addTrack('madhav', { ...bill, date: '2026-12-30' });
+  const track = w.view('madhav').upcoming.find((u) => u.text === 'Pay the bill')!;
   assert.equal(track.date, '2026-12-30');
   assert.throws(() => w.moveReminder('priya', track.id, '2026-12-26'), /no longer/);
-  w.moveReminder('medha', track.id, '2026-12-26');
+  w.moveReminder('madhav', track.id, '2026-12-26');
   w.nextDay();
-  assert.match(card(w, 'medha')!.text, /today, 26 December: pay the bill/);
-  await pick(w, 'medha', 'later');
-  assert.ok(!w.view('medha').upcoming.some((u) => u.id === track.id));
+  assert.match(card(w, 'madhav')!.text, /today, 26 December: pay the bill/);
+  await pick(w, 'madhav', 'later');
+  assert.ok(!w.view('madhav').upcoming.some((u) => u.id === track.id));
 });
 
 test('sarvam: embeddings rank notes, stay with their owner, and are asked for once', async () => {
@@ -227,8 +229,8 @@ test('sarvam: embeddings rank notes, stay with their owner, and are asked for on
   const brain = sarvamBrain({ llm: { completeJson: down }, talk: { completeJson: down }, yesNo: async (t) => (/sunn/.test(t) ? 0.95 : 0.05), onCall() {}, onFail() {},
     embed: async (texts) => { if (!up) return down(); sent.push(texts); return texts.map(vector); } });
   const doc = (id: string, owner: string, text: string) => ({ id, owner, about: 'suresh', text, source: text, day: TODAY });
-  const docs = [doc('1', 'medha', 'Plaster is done'), doc('2', 'medha', 'Report due'), doc('3', 'priya', 'Secret report')];
-  const q = { owner: 'medha', text: 'report?' };
+  const docs = [doc('1', 'madhav', 'Plaster is done'), doc('2', 'madhav', 'Report due'), doc('3', 'priya', 'Secret report')];
+  const q = { owner: 'madhav', text: 'report?' };
   assert.deepEqual((await brain.search(docs, q)).map((h) => h.id), ['2', '1']);
   assert.ok(!JSON.stringify(sent).includes('Secret'), 'other people’s notes are never sent');
   await brain.search(docs, q);
@@ -241,16 +243,16 @@ test('sarvam: embeddings rank notes, stay with their owner, and are asked for on
 test('sarvam: danger the word list misses still asks for a call', async () => {
   const w = filled({ ...simpleBrain, isSerious: async (t) => /sunn/.test(t) });
   await pick(w, 'suresh', 'later');
-  await pick(w, 'medha', 'later');
-  await pick(w, 'medha', 'yes');
+  await pick(w, 'madhav', 'later');
+  await pick(w, 'madhav', 'yes');
   await pick(w, 'suresh', 'voice', { text: 'haath sunn ho gaya hai' });
-  assert.match(card(w, 'medha')!.text, /call your father now/);
+  assert.match(card(w, 'madhav')!.text, /call your father now/);
 });
 
 test('sarvam: notes that don’t hold the answer lead to an offer to ask', async () => {
   const w = filled({ ...simpleBrain, answer: async () => null });
-  await w.chat('medha', 'Papa ka birthday gift kya hai?');
-  assert.match(w.view('medha').feed.at(-1)!.text, /I don’t know that yet.*ask your father/);
+  await w.chat('madhav', 'Papa ka birthday gift kya hai?');
+  assert.match(w.view('madhav').feed.at(-1)!.text, /I don’t know that yet.*ask your father/);
 });
 
 test('sarvam: a reply that runs on is asked for once more, then given up', async () => {
@@ -270,95 +272,95 @@ test('sarvam: a reply that runs on is asked for once more, then given up', async
 test('typing in the box at the bottom answers whoever is waiting', async () => {
   const w = filled();
   await pick(w, 'suresh', 'later');
-  await pick(w, 'medha', 'later');
-  await pick(w, 'medha', 'yes');
-  assert.equal(w.view('suresh').replyTo, 'Medha');
+  await pick(w, 'madhav', 'later');
+  await pick(w, 'madhav', 'yes');
+  assert.equal(w.view('suresh').replyTo, 'Madhav');
   await w.chat('suresh', 'tabiyat not well, report kal aaegi');
-  assert.match(texts(w, 'medha'), /tabiyat not well, report kal aaegi/);
+  assert.match(texts(w, 'madhav'), /tabiyat not well, report kal aaegi/);
   assert.match(card(w, 'suresh')!.text, /Kya takleef hai/, 'the chat goes on');
   await w.chat('suresh', 'thoda bukhar hai', 'recording-1');
-  assert.ok(w.view('medha').feed.some((i) => i.kind === 'voice' && i.audio === 'recording-1'));
-  await w.chat('suresh', 'Medha ka birthday kab hai?');
-  assert.doesNotMatch(texts(w, 'medha'), /birthday kab hai/, 'a question is for the helper');
+  assert.ok(w.view('madhav').feed.some((i) => i.kind === 'voice' && i.audio === 'recording-1'));
+  await w.chat('suresh', 'Madhav ka birthday kab hai?');
+  assert.doesNotMatch(texts(w, 'madhav'), /birthday kab hai/, 'a question is for the helper');
   await w.chat('suresh', 'bas aur kuch nahi');
-  assert.ok(w.view('medha').memories.some((m) => m.text === 'Not feeling well'));
+  assert.ok(w.view('madhav').memories.some((m) => m.text === 'Not feeling well'));
 
   w.nextDay();
-  assert.match(card(w, 'medha')!.text, /report is due today/);
-  await w.chat('medha', 'yes');
+  assert.match(card(w, 'madhav')!.text, /report is due today/);
+  await w.chat('madhav', 'yes');
   assert.match(card(w, 'suresh')!.text, /Report aa gayi/);
 });
 
 test('“ask papa about the report” asks about the report, not the day', async () => {
   const w = filled();
   await pick(w, 'suresh', 'later');
-  await pick(w, 'medha', 'later');
-  await pick(w, 'medha', 'yes');
+  await pick(w, 'madhav', 'later');
+  await pick(w, 'madhav', 'yes');
   await w.chat('suresh', 'report kal aaegi, bas');
   w.nextDay();
   for (const ask of ['ask papa about his report', 'papa se pooch lo']) {
-    await w.chat('medha', ask);
-    await pick(w, 'medha', 'butler');
+    await w.chat('madhav', ask);
+    await pick(w, 'madhav', 'butler');
     assert.match(card(w, 'suresh')!.text, /Report aa gayi/, ask);
     w.nextDay();
-    w.whatsNext('medha');
-    if (ask.startsWith('ask')) await w.chat('medha', 'ask papa about his report');
+    w.whatsNext('madhav');
+    if (ask.startsWith('ask')) await w.chat('madhav', 'ask papa about his report');
   }
 });
 
 test('the daily offer asks about the illness it mentions', async () => {
   const w = filled();
   await pick(w, 'suresh', 'later');
-  await pick(w, 'medha', 'later');
-  await pick(w, 'medha', 'yes');
+  await pick(w, 'madhav', 'later');
+  await pick(w, 'madhav', 'yes');
   await w.chat('suresh', 'tabiyat theek nahi hai, bas');
-  assert.ok(!w.view('medha').memories.some((m) => /all is well/.test(m.text)));
+  assert.ok(!w.view('madhav').memories.some((m) => /all is well/.test(m.text)));
   w.nextDay();
-  for (let i = 0; i < 5 && !/your father/.test(card(w, 'medha')!.text); i++) { await pick(w, 'medha', 'later'); w.whatsNext('medha'); }
-  assert.match(card(w, 'medha')!.text, /Not feeling well\. Should I ask about his health today/);
-  await pick(w, 'medha', 'yes');
+  for (let i = 0; i < 5 && !/your father/.test(card(w, 'madhav')!.text); i++) { await pick(w, 'madhav', 'later'); w.whatsNext('madhav'); }
+  assert.match(card(w, 'madhav')!.text, /Not feeling well\. Should I ask about his health today/);
+  await pick(w, 'madhav', 'yes');
   assert.match(card(w, 'suresh')!.text, /Ab tabiyat kaisi hai/);
 });
 
-test('Jadoo can send the wish, and late replies still arrive', async () => {
+test('Bulbul can send the wish, and late replies still arrive', async () => {
   const w = filled();
-  await pick(w, 'medha', 'butler');
+  await pick(w, 'madhav', 'butler');
   const wish = card(w, 'anil')!;
-  assert.match(wish.text, /Medha ki taraf se: Janamdin/);
+  assert.match(wish.text, /Madhav ki taraf se: Janamdin/);
   assert.equal(wish.kind, 'voice');
   w.nextDay();
-  await w.chat('anil', 'Thank you Medha');
-  assert.match(texts(w, 'medha'), /Thank you Medha/);
+  await w.chat('anil', 'Thank you Madhav');
+  assert.match(texts(w, 'madhav'), /Thank you Madhav/);
 });
 
 test('things to do: raised after the chat, by “what’s next”, and daily until done', async () => {
   const w = filled();
   await pick(w, 'suresh', 'later');
-  await pick(w, 'medha', 'later');
-  await pick(w, 'medha', 'yes');
+  await pick(w, 'madhav', 'later');
+  await pick(w, 'madhav', 'yes');
   await w.chat('suresh', 'report aa gayi, operation ka bola hai, hospital dekhna padega');
   assert.match(card(w, 'suresh')!.text, /Operation kis cheez ka/, 'not “what did the doctor say” again');
   await w.chat('suresh', 'bas');
-  const todo = card(w, 'medha')!;
+  const todo = card(w, 'madhav')!;
   assert.match(todo.text, /Still to do for your father: .*hospital dekhna padega/);
   assert.match(todo.link!.url, /hospitals/);
-  assert.ok(w.view('medha').upcoming.some((u) => u.kind === 'todo'));
-  await pick(w, 'medha', 'later');
-  while (card(w, 'medha')) await pick(w, 'medha', 'later');
-  await w.chat('medha', 'what’s next?');
-  assert.match(card(w, 'medha')!.text, /Still to do for your father/);
-  await pick(w, 'medha', 'later');
-  for (let i = 0; i < 8; i++) { if (card(w, 'medha')) await pick(w, 'medha', 'later'); else w.whatsNext('medha'); }
-  while (card(w, 'medha')) await pick(w, 'medha', 'later');
-  w.whatsNext('medha');
-  assert.match(texts(w, 'medha').split('\n').at(-1)!, /still to do: \| Suresh: .*hospital/, 'never “nothing” while something is open');
+  assert.ok(w.view('madhav').upcoming.some((u) => u.kind === 'todo'));
+  await pick(w, 'madhav', 'later');
+  while (card(w, 'madhav')) await pick(w, 'madhav', 'later');
+  await w.chat('madhav', 'what’s next?');
+  assert.match(card(w, 'madhav')!.text, /Still to do for your father/);
+  await pick(w, 'madhav', 'later');
+  for (let i = 0; i < 8; i++) { if (card(w, 'madhav')) await pick(w, 'madhav', 'later'); else w.whatsNext('madhav'); }
+  while (card(w, 'madhav')) await pick(w, 'madhav', 'later');
+  w.whatsNext('madhav');
+  assert.match(texts(w, 'madhav').split('\n').at(-1)!, /still to do: \| Suresh: .*hospital/, 'never “nothing” while something is open');
 
   w.nextDay();
-  assert.match(card(w, 'medha')!.text, /Still to do for your father/);
-  await pick(w, 'medha', 'done');
-  assert.match(card(w, 'medha')!.text, /tell your father/);
+  assert.match(card(w, 'madhav')!.text, /Still to do for your father/);
+  await pick(w, 'madhav', 'done');
+  assert.match(card(w, 'madhav')!.text, /tell your father/);
   w.nextDay();
-  assert.doesNotMatch(card(w, 'medha')?.text ?? '', /Still to do/);
+  assert.doesNotMatch(card(w, 'madhav')?.text ?? '', /Still to do/);
   assert.equal(w.view('priya').memories.length, 0);
 });
 
@@ -369,4 +371,70 @@ test('sarvam: only actions become things to do', async () => {
   const brain = sarvamBrain({ llm, talk: llm, yesNo: async () => 0, embed: async () => [], onCall() {}, onFail() {} });
   const { facts } = await brain.analyse({ topic: 'health', about: 'report', today: TODAY, asked: [], known: [], turns: [{ question: 'Report aa gayi?', answer: 'hospital dekhna padega' }] });
   assert.deepEqual(facts.map((f) => [f.en, !!f.todo]), [['A small operation is needed', false], ['Search for a hospital', true]]);
+});
+
+const LIST = `<title>Hospitals</title><nav>All Hospitals</nav><script>x()</script><h1>Best Hospitals in Delhi</h1>
+  <h2>Apollo Hospital</h2><p>4.3 (86 Ratings)</p><h2>Max &amp; Care Hospital</h2><h2>City Hospital Rohini</h2><h2>Fourth Hospital</h2>`;
+
+test('links: a hospital list is read, approved, sent, and one is chosen', async () => {
+  const w = createWorld({ today: TODAY, brain: () => simpleBrain, family: ['suresh', 'seema'], read: async () => pageText(LIST) });
+  w.fillIn();
+  assert.deepEqual(w.overview().people.map((p) => p.id), ['madhav', 'suresh', 'seema']);
+  await pick(w, 'madhav', 'yes');
+  await w.chat('suresh', 'doctor ne operation ka bola hai, hospital dekhna padega');
+  await w.chat('suresh', 'bas');
+  assert.ok(card(w, 'madhav')!.choices!.some((c) => c.id === 'attach'));
+  const before = w.view('suresh').feed.length;
+  await w.chat('madhav', 'yeh dekho https://example.com/list');
+  const found = card(w, 'madhav')!;
+  assert.deepEqual(found.options!.map((o) => o.name), ['Apollo Hospital', 'Max & Care Hospital', 'City Hospital Rohini']);
+  assert.equal(found.options![0].detail, '4.3 (86 Ratings)');
+  assert.equal(found.choices![0].id, 'share:suresh', 'the person it is for comes first');
+  assert.equal(w.view('suresh').feed.length, before, 'nothing is sent before a yes');
+  await pick(w, 'madhav', 'share:suresh');
+  assert.equal(card(w, 'suresh')!.options!.length, 3);
+  assert.equal(card(w, 'seema')?.options, undefined);
+  await w.chat('suresh', 'pehla wala theek hai');
+  assert.match(card(w, 'madhav')!.text, /Still to do for your father: Contact Apollo Hospital/);
+  assert.match(card(w, 'madhav')!.link!.url, /query=Apollo%20Hospital/);
+  assert.deepEqual(w.view('madhav').memories.filter((m) => m.todo === 'open').map((m) => m.text), ['Contact Apollo Hospital'], 'the search itself is done');
+});
+
+test('links: a no sends nothing, and an unclear reply is passed on as it is', async () => {
+  const w = createWorld({ today: TODAY, brain: () => simpleBrain, family: ['suresh'], read: async () => pageText(LIST) });
+  w.fillIn();
+  await pick(w, 'madhav', 'later');
+  await w.attach('madhav', { file: { id: 'f1', name: 'list.pdf' } }, 'hospital');
+  assert.ok(w.ownsFile('madhav', 'f1') && !w.ownsFile('suresh', 'f1'));
+  await pick(w, 'madhav', 'later');
+  assert.ok(!w.ownsFile('suresh', 'f1'));
+  await w.attach('madhav', { file: { id: 'f2', name: 'list.pdf' } }, 'hospital');
+  await pick(w, 'madhav', 'share:suresh');
+  assert.ok(w.ownsFile('suresh', 'f2'));
+  await w.chat('suresh', 'pehla theek nahi hai');
+  assert.match(texts(w, 'madhav'), /pehla theek nahi hai/);
+  assert.ok(!w.view('madhav').memories.some((m) => /^Contact/.test(m.text)));
+});
+
+test('links: only the public web, and only what the page says', async () => {
+  for (const ip of ['127.0.0.1', '10.1.2.3', '192.168.1.1', '169.254.169.254', '172.20.0.1', '::1', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1', '2002:7f00:1::']) assert.equal(isPublic(ip), false, ip);
+  assert.ok(isPublic('8.8.8.8') && isPublic('2606:4700::1111'));
+  for (const url of ['file:///etc/passwd', 'http://127.0.0.1/', 'http://2130706433/', 'http://[::1]/', 'http://example.com:4300/', 'http://a:b@example.com/', 'nonsense']) assert.throws(() => checkUrl(url), url);
+  await assert.rejects(readPage('https://www.google.com/maps/search/hospitals+near+me'), /screenshot/);
+  assert.equal((await readPage('https://www.google.com/maps/place/Apollo+Hospital/@28.5,77.2')).text, 'Apollo Hospital');
+  const page = 'Apollo Hospital\nRating 4.3\nSugar 110 mg';
+  assert.deepEqual(grounded({ options: [{ name: 'Invented Hospital', detail: '' }, { name: 'Apollo Hospital', detail: 'Rating 4.9' }], points: [] }, page).options, [{ name: 'Apollo Hospital', detail: '' }]);
+  assert.deepEqual(grounded({ options: [], points: ['Sugar is 110 mg', 'Sugar is 200 mg'] }, page).points, ['Sugar is 110 mg']);
+});
+
+test('sarvam documents: submit, wait, read the blocks', async () => {
+  const seen: string[] = [];
+  const replies = [{ job_id: 'j1', status: 'pending' }, { status: 'running' }, { status: 'completed' }, { documents: [{ pages: [{ blocks: [{ text: 'Apollo Hospital' }, { text: 'Delhi' }] }] }] }];
+  const read = createSarvamDocs({ apiKey: 'k', pollMs: 1, fetch: (async (url: string, init: RequestInit) => {
+    seen.push(url.split('/job')[1]);
+    if (init.body) assert.equal(((init.body as FormData).get('file') as File).name, 'document.png', 'the file’s own name stays here');
+    return Response.json(replies.shift());
+  }) as typeof fetch });
+  assert.equal(await read({ data: new Uint8Array([1]), name: 'Papa report.png', mimeType: 'image/png' }), 'Apollo Hospital\nDelhi');
+  assert.deepEqual(seen, ['/parse', '/j1/status', '/j1/status', '/j1/results']);
 });
