@@ -83,7 +83,7 @@ const actions: Record<string, (who: string, b: Body) => unknown> = {
   invite: (who, b) => world.invite(who, b.home, b.to, b.type),
   respond: (who, b) => world.respond(who, b.home, b.accept),
   act: (who, b) => world.act(who, String(b.item), String(b.choice), b),
-  chat: (who, b) => world.chat(who, String(b.text ?? '').trim().slice(0, 500)),
+  chat: (who, b) => world.chat(who, b.text, typeof b.audio === 'string' ? b.audio : undefined),
   call: (who, b) => world.call(who, String(b.do)),
   contact: (who, b) => world.contact(who, String(b.to)),
   details: (who, b) => world.saveDetails(who, b),

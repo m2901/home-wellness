@@ -15,11 +15,14 @@ export type TopicId = keyof typeof TOPICS;
 export const isTopic = (s: string): s is TopicId => Object.hasOwn(TOPICS, s);
 
 export const TOPIC_WORDS: Record<Exclude<TopicId, 'day'>, RegExp> = {
-  health: words('health|tabiyat|tabiyet|doctor|doc|dr|hospital|blood|report|bukhar|fever|dard|pain|dawai|medicine|bp|sugar|तबीयत|तबियत|डॉक्टर|अस्पताल|रिपोर्ट|बुखार|दर्द|दवाई|दवा'),
+  health: words('health|tabiyat|tabiyet|tbiyat|tabyat|unwell|well|sick|bimar|kamzori|weak|weakness|doctor|doc|dr|hospital|blood|report|bukhar|fever|dard|pain|dawai|medicine|bp|sugar|तबीयत|तबियत|डॉक्टर|अस्पताल|रिपोर्ट|बुखार|दर्द|दवाई|दवा'),
   food: words('food|khana|khaana|lunch|dinner|breakfast|nashta|खाना|नाश्ता'),
   social: words('social|dost|friends?|padosi|party|दोस्त|पड़ोसी'),
   sleep: words('sleep|neend|नींद'),
 };
+
+/** Feeling ill, including "theek nahi", which must never be read as "theek". */
+export const UNWELL = words('not (?:feeling )?(?:well|good|ok|okay)|unwell|sick|bimar|beemar|(?:theek|thik|achhi|acchi) (?:nahi|nahin|nai|nhi)|kharab|kamzori|bukhar|fever|dard|pain|khansi|बीमार|(?:ठीक|अच्छी) (?:नहीं|नही)|ख़राब|खराब|कमज़ोरी|बुखार|दर्द|खांसी|खाँसी');
 
 const DOCTOR = '(?:doctor|doc|dr|hospital|clinic|डॉक्टर|अस्पताल|हॉस्पिटल)';
 const FINE = 'normal|theek|thik|ठीक|नॉर्मल|fine';
@@ -38,7 +41,8 @@ const SITUATIONS: { when: RegExp; ask: FollowUp[] }[] = [
     { id: 'doctor.said', text: 'Doctor ne kya kaha?', speech: 'डॉक्टर ने क्या कहा?', known: words('doctor ne|doc ne|डॉक्टर ने|doctor said') },
     { id: 'doctor.medicine', text: 'Koi dawai di hai?', speech: 'कोई दवाई दी है?', known: words('dawai|dawa|medicine|tablet|दवाई|दवा') },
   ] },
-  { when: words('bukhar|fever|dard|pain|khansi|tabiyat kharab|बुखार|दर्द|खांसी|तबीयत खराब'), ask: [
+  { when: UNWELL, ask: [
+    { id: 'unwell.what', text: 'Kya takleef hai?', speech: 'क्या तकलीफ़ है?', known: words('bukhar|fever|dard|pain|khansi|kamzori|बुखार|दर्द|खांसी|खाँसी|कमज़ोरी') },
     { id: 'unwell.since', text: 'Yeh kab se hai?', speech: 'यह कब से है?', known: words('kal se|din se|subah se|कल से|दिन से|सुबह से|since') },
     { id: 'unwell.doctor', text: 'Doctor ko dikhaya?', speech: 'डॉक्टर को दिखाया?' },
   ] },
@@ -50,7 +54,7 @@ const SITUATIONS: { when: RegExp; ask: FollowUp[] }[] = [
     { id: 'food.why', text: 'Khana kyun nahi hua? Tabiyat theek hai?', speech: 'खाना क्यों नहीं हुआ? तबीयत ठीक है?' },
   ] },
 ];
-const DONE = words('bas|bas itna|aur kuch nahi|kuch nahi|kuch khaas nahi|sab theek|sab thik|that s all|that is all|nothing else|बस|और कुछ नहीं|कुछ नहीं|कुछ ख़ास नहीं|कुछ खास नहीं|सब ठीक');
+const DONE = words('bas|bas itna|aur kuch nahi|kuch nahi|kuch khaas nahi|sab theek(?! nahi)|sab thik(?! nahi)|that s all|that is all|nothing else|बस|और कुछ नहीं|कुछ नहीं|कुछ ख़ास नहीं|कुछ खास नहीं|सब ठीक');
 
 export const saysDone = (answer: string) => DONE.test(answer.replace(/['’]/g, ' '));
 
@@ -73,6 +77,10 @@ export const SAMPLE_ANSWERS: Record<string, string> = {
   health: 'Ab kaafi behtar hai, bas thodi thakaan hai',
   food: 'Haan, dal chawal khaya, sab theek',
   social: 'Haan, Sharma ji se park mein baat hui, bas',
+  feeling: 'Ab behtar hai, dawai se aaram hai, bas',
+  'unwell.what': 'Thoda bukhar aur sar dard hai',
+  'unwell.since': 'Kal raat se',
+  'unwell.doctor': 'Haan dikhaya, dawai di hai, bas',
   sleep: 'Neend achhi aayi, sab theek hai',
   track: 'Chhat ka plaster chal raha hai',
   'build.when': 'Do hafte mein, das din tak ho jayega',

@@ -266,3 +266,67 @@ test('sarvam: a reply that runs on is asked for once more, then given up', async
   await assert.rejects(never.llm.completeJson(request), LlmError);
   assert.equal(never.count(), 2);
 });
+
+test('typing in the box at the bottom answers whoever is waiting', async () => {
+  const w = filled();
+  await pick(w, 'suresh', 'later');
+  await pick(w, 'medha', 'later');
+  await pick(w, 'medha', 'yes');
+  assert.equal(w.view('suresh').replyTo, 'Medha');
+  await w.chat('suresh', 'tabiyat not well, report kal aaegi');
+  assert.match(texts(w, 'medha'), /tabiyat not well, report kal aaegi/);
+  assert.match(card(w, 'suresh')!.text, /Kya takleef hai/, 'the chat goes on');
+  await w.chat('suresh', 'thoda bukhar hai', 'recording-1');
+  assert.ok(w.view('medha').feed.some((i) => i.kind === 'voice' && i.audio === 'recording-1'));
+  await w.chat('suresh', 'Medha ka birthday kab hai?');
+  assert.doesNotMatch(texts(w, 'medha'), /birthday kab hai/, 'a question is for the helper');
+  await w.chat('suresh', 'bas aur kuch nahi');
+  assert.ok(w.view('medha').memories.some((m) => m.text === 'Not feeling well'));
+
+  w.nextDay();
+  assert.match(card(w, 'medha')!.text, /report is due today/);
+  await w.chat('medha', 'yes');
+  assert.match(card(w, 'suresh')!.text, /Report aa gayi/);
+});
+
+test('“ask papa about the report” asks about the report, not the day', async () => {
+  const w = filled();
+  await pick(w, 'suresh', 'later');
+  await pick(w, 'medha', 'later');
+  await pick(w, 'medha', 'yes');
+  await w.chat('suresh', 'report kal aaegi, bas');
+  w.nextDay();
+  for (const ask of ['ask papa about his report', 'papa se pooch lo']) {
+    await w.chat('medha', ask);
+    await pick(w, 'medha', 'butler');
+    assert.match(card(w, 'suresh')!.text, /Report aa gayi/, ask);
+    w.nextDay();
+    w.whatsNext('medha');
+    if (ask.startsWith('ask')) await w.chat('medha', 'ask papa about his report');
+  }
+});
+
+test('the daily offer asks about the illness it mentions', async () => {
+  const w = filled();
+  await pick(w, 'suresh', 'later');
+  await pick(w, 'medha', 'later');
+  await pick(w, 'medha', 'yes');
+  await w.chat('suresh', 'tabiyat theek nahi hai, bas');
+  assert.ok(!w.view('medha').memories.some((m) => /all is well/.test(m.text)));
+  w.nextDay();
+  for (let i = 0; i < 5 && !/your father/.test(card(w, 'medha')!.text); i++) { await pick(w, 'medha', 'later'); w.whatsNext('medha'); }
+  assert.match(card(w, 'medha')!.text, /Not feeling well\. Should I ask about his health today/);
+  await pick(w, 'medha', 'yes');
+  assert.match(card(w, 'suresh')!.text, /Ab tabiyat kaisi hai/);
+});
+
+test('Jadoo can send the wish, and late replies still arrive', async () => {
+  const w = filled();
+  await pick(w, 'medha', 'butler');
+  const wish = card(w, 'anil')!;
+  assert.match(wish.text, /Medha ki taraf se: Janamdin/);
+  assert.equal(wish.kind, 'voice');
+  w.nextDay();
+  await w.chat('anil', 'Thank you Medha');
+  assert.match(texts(w, 'medha'), /Thank you Medha/);
+});

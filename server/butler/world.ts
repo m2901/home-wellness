@@ -3,7 +3,7 @@ import { findDangers } from '../src/conversation/emergency-words.ts';
 import { factsFrom, type Analysis, type Brain } from './brain.ts';
 import { addDays, daysBetween, isDay, isRepeat, nextRepeat, nextYearly, REPEATS, showDay, type Day, type Repeat } from './dates.ts';
 import type { Doc, Hit, Memory } from './memory.ts';
-import { isTopic, SAMPLE_ANSWERS, TOPIC_WORDS, TOPICS, type Question } from './topics.ts';
+import { isTopic, SAMPLE_ANSWERS, TOPIC_WORDS, TOPICS, UNWELL, type Question } from './topics.ts';
 import { draftTrack } from './tracks.ts';
 import { words } from './words.ts';
 
@@ -23,7 +23,7 @@ type Choice = { id: string; label: string };
 type Ref =
   | { type: 'details' }
   | { type: 'ok'; key?: string }
-  | { type: 'checkin'; to: string }
+  | { type: 'checkin'; to: string; health: boolean }
   | { type: 'contact'; to: string; topic: string; about: string; question?: Question }
   | { type: 'reply'; conv: string }
   | { type: 'topics'; to: string }
@@ -44,7 +44,7 @@ export type Item = {
   sample?: string; ref?: Ref;
 };
 type Conversation = {
-  id: string; asker: string; teller: string; topic: string; about: string;
+  id: string; day: Day; asker: string; teller: string; topic: string; about: string;
   turns: { question: string; answer: string }[]; asked: string[]; question: Question | null; open: boolean;
   learned: string[]; told: string[];
   /** A wish or a hello: the reply is passed on, and nothing more is asked. */
@@ -76,6 +76,7 @@ const PEOPLE: [id: string, name: string, phone: string][] = [
   ['priya', 'Priya Sharma', '98000 00004'], ['anil', 'Anil Sharma', '98000 00005'], ['meena', 'Meena Sharma', '98000 00006'],
   ['rohit', 'Rohit Verma', '98000 00007'], ['neha', 'Neha Gupta', '98000 00008'],
 ];
+const FEELING: Question = { id: 'feeling', text: 'Ab tabiyat kaisi hai?', speech: 'अब तबीयत कैसी है?' };
 /** The helper's name, everywhere. */
 export const HELPER = 'Jadoo';
 export const DEMO_CODE = '123456';
@@ -132,17 +133,17 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
     feeds.get(who)!.push(full);
     return full;
   }
-  const waitingCard = (who: string) => feeds.get(who)!.find((i) => i.choices && !i.picked && i.ref?.type !== 'reply');
+  const waitingCard = (who: string) => feeds.get(who)!.findLast((i) => i.choices && !i.picked && i.ref?.type !== 'reply');
 
-  const contactChoices = (who: string, to: string, butler: boolean): Choice[] => [
+  const contactChoices = (who: string, to: string, butler: 'ask' | 'wish' | null): Choice[] => [
     { id: 'call', label: t(who, `Call ${first(to)}`, `${first(to)} ko call`) },
     { id: 'voice', label: t(who, 'Voice note', 'Voice note') },
     { id: 'message', label: t(who, 'Message', 'Message') },
-    ...(butler ? [{ id: 'butler', label: t(who, 'You ask for me', 'Aap pooch lijiye') }] : []),
+    ...(butler ? [{ id: 'butler', label: butler === 'wish' ? t(who, `${HELPER}, wish for me`, `${HELPER}, meri taraf se wish karo`) : t(who, 'You ask for me', 'Aap pooch lijiye') }] : []),
     { id: 'later', label: t(who, 'Not now', 'Abhi nahi') },
   ];
   function offerContact(who: string, to: string, text: string, o: { topic: string; about: string; question?: Question }) {
-    return push(who, { kind: 'text', text, choices: contactChoices(who, to, !!o.question), ref: { type: 'contact', to, ...o } });
+    return push(who, { kind: 'text', text, choices: contactChoices(who, to, o.topic === 'wish' ? 'wish' : o.question ? 'ask' : null), ref: { type: 'contact', to, ...o } });
   }
 
   // Reminders
@@ -172,7 +173,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
         continue;
       }
       story.add('event');
-      offerContact(who, e.id, t(who, `Today, ${showDay(today)}, is ${called(who, e.id)}’s ${e.kind}! Call, or send a voice note?`, `Aaj, ${showDay(today)}, ${first(e.id)} ki ${hi} hai! Call karein ya voice note bhejein?`), { topic: 'wish', about: e.kind }).mood = 'happy';
+      offerContact(who, e.id, t(who, `Today, ${showDay(today)}, is ${called(who, e.id)}’s ${e.kind}! Call, send a voice note, or shall I wish for you?`, `Aaj, ${showDay(today)}, ${first(e.id)} ki ${hi} hai! Call karein, voice note bhejein, ya main wish kar doon?`), { topic: 'wish', about: e.kind }).mood = 'happy';
       return true;
     }
     for (const m of memories.filter((m) => m.owner === who && m.due && !m.reminded && m.due.day <= today)) {
@@ -213,17 +214,21 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
     const to = connected(who).filter((id) => !raised.has(`${who}:checkin:${id}:${today}`)).sort((a, b) => lastTalk(a) - lastTalk(b))[0];
     if (!to) return false;
     raised.add(`${who}:checkin:${to}:${today}`);
-    const last = memories.findLast((m) => m.owner === who && m.about === to && m.day < today);
     const name = called(who, to);
-    push(who, { kind: 'text', text: t(who, `${last ? `Last time I noted about ${name}: ${last.en}. ` : ''}Should I talk to ${name} and ask about ${{ male: 'his', female: 'her', '': 'their' }[person(to).gender]} day?`,
-      `Kya main ${first(to)} se baat karke unka haal pooch loon?`),
-    choices: [{ id: 'yes', label: t(who, 'Yes, please ask', 'Haan, pooch lijiye') }, { id: 'later', label: t(who, 'Not now', 'Abhi nahi') }], ref: { type: 'checkin', to } });
+    const their = { male: 'his', female: 'her', '': 'their' }[person(to).gender];
+    // News is quoted only when the question is about it. Quoting a report and then asking "how was your day?" makes no sense.
+    const ill = memories.findLast((m) => m.owner === who && m.about === to && m.day < today && daysBetween(m.day, today) <= 3 && m.topic === 'health');
+    const open = ill && UNWELL.test(`${ill.en} ${ill.source}`) ? ill : null;
+    push(who, { kind: 'text', mood: open ? 'concern' : undefined,
+      text: open ? t(who, `On ${showDay(open.day)} I noted about ${name}: ${open.en}. Should I ask about ${their} health today?`, `${showDay(open.day)} ko ${first(to)} ke baare mein: ${open.hi}. Aaj unki tabiyat pooch loon?`)
+        : t(who, `Should I talk to ${name} and ask about ${their} day?`, `Kya main ${first(to)} se baat karke unka haal pooch loon?`),
+      choices: [{ id: 'yes', label: t(who, 'Yes, please ask', 'Haan, pooch lijiye') }, { id: 'later', label: t(who, 'Not now', 'Abhi nahi') }], ref: { type: 'checkin', to, health: !!open } });
     return true;
   }
 
   const hasHome = (who: string) => homes.some((h) => h.owner === who);
   function advance(who: string) {
-    if (!connected(who).length || waitingCard(who) || conversations.some((c) => c.asker === who && c.open && !c.plain)) return;
+    if (!connected(who).length || waitingCard(who) || conversations.some((c) => c.asker === who && c.open && !c.plain && c.day === today)) return;
     if (nextNudge(who) || !hasHome(who)) return;
     // One offer a day. More only when asked for.
     if (once(`${who}:daily:${today}`)) offerCheckIn(who);
@@ -237,15 +242,24 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
     // One at a time per pair, so an answer can't land in the wrong chat.
     for (const c of conversations) if (c.asker === asker && c.teller === teller && c.open) closeCards(c);
     const plain = o.topic === 'wish' || o.topic === 'free';
-    const question = o.note ? { id: o.question?.id ?? o.topic, text: o.note.text } : o.question!;
-    const c: Conversation = { id: randomUUID(), asker, teller, topic: o.topic, about: o.about, turns: [], asked: [question.id], question, open: true, learned: [], told: [], plain };
+    const wish: Question = o.about === 'anniversary'
+      ? { id: 'wish', text: 'Shaadi ki saalgirah bahut bahut mubarak ho!', speech: 'शादी की सालगिरह बहुत बहुत मुबारक हो!' }
+      : { id: 'wish', text: 'Janamdin bahut bahut mubarak ho!', speech: 'जन्मदिन बहुत बहुत मुबारक हो!' };
+    const question = o.note ? { id: o.question?.id ?? o.topic, text: o.note.text } : o.topic === 'wish' ? wish : o.question!;
+    const c: Conversation = { id: randomUUID(), day: today, asker, teller, topic: o.topic, about: o.about, turns: [], asked: [question.id], question, open: true, learned: [], told: [], plain };
     conversations.push(c);
     const name = first(asker);
     if (o.note) {
       push(teller, { from: asker, kind: o.note.voice ? 'voice' : 'text', text: o.note.text, audio: o.note.audio });
       askTeller(c, t(teller, `${name} sent you this. Would you like to call, or reply?`, `${name} ne yeh bheja hai. Call karenge, ya jawaab bhejenge?`), undefined, false);
     } else {
-      const intro = o.topic === 'day' ? [`${name} is asking about your day.`, `${name} ne aapke din ke baare mein poocha hai.`] : [`${name} is asking about ${isTopic(o.topic) ? o.about.replace('their', 'your') : o.about}.`, `${name} ka ek sawaal hai.`];
+      if (o.topic === 'wish') {
+        askTeller(c, t(teller, `${name} sends you this wish: ${o.about === 'anniversary' ? 'Happy anniversary' : 'Happy birthday'}!`, `${name} ki taraf se: ${question.text}`), `${name} की तरफ़ से, ${question.speech}`, true);
+        feeds.get(teller)!.at(-1)!.mood = 'happy';
+        lookAt(teller);
+        return c;
+      }
+      const intro = o.topic === 'day' ? [`${name} is asking about your day.`, `${name} ne aapke din ke baare mein poocha hai.`] : [`${name} is asking about ${isTopic(o.topic) ? o.about.replace('their', 'your') : o.about}.`, `${name} ne poocha hai:`];
       askTeller(c, `${t(teller, intro[0], intro[1])} ${question.text}`, question.speech && `${name} ने पूछा है। ${question.speech}`, true);
     }
     lookAt(teller);
@@ -253,7 +267,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
   }
   function askTeller(c: Conversation, text: string, speech: string | undefined, voice: boolean) {
     const q = c.question!;
-    push(c.teller, { kind: voice ? 'voice' : 'text', text, speech, choices: contactChoices(c.teller, c.asker, false), ref: { type: 'reply', conv: c.id },
+    push(c.teller, { kind: voice ? 'voice' : 'text', text, speech, choices: contactChoices(c.teller, c.asker, null), ref: { type: 'reply', conv: c.id },
       sample: SAMPLE_ANSWERS[q.id] ?? SAMPLE_ANSWERS[c.topic] ?? 'Sab theek hai, bas itna hi' });
   }
   function closeCards(c: Conversation) {
@@ -286,7 +300,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
       remember(c.asker, c.teller, factsFrom(text, c.topic, today), text).forEach((m) => c.learned.push(m.id));
       push(c.teller, { kind: 'text', urgent: true, mood: 'concern', text: t(c.teller, 'If you need help now, call 112. I’ve told ' + first(c.asker) + ' to call you.', `Turant madad chahiye toh 112 par call karein. Maine ${first(c.asker)} ko call karne ko kaha hai.`) });
       push(c.asker, { kind: 'text', urgent: true, mood: 'concern', text: t(c.asker, `This may be serious. Please call ${called(c.asker, c.teller)} now.`, `Yeh gambhir ho sakta hai. ${first(c.teller)} ko abhi call karein.`),
-        choices: contactChoices(c.asker, c.teller, false), ref: { type: 'contact', to: c.teller, topic: 'health', about: 'how they are' } });
+        choices: contactChoices(c.asker, c.teller, null), ref: { type: 'contact', to: c.teller, topic: 'health', about: 'how they are' } });
       closeCards(c);
       return;
     }
@@ -368,8 +382,32 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
     return { who: to ?? '', ...draftTrack(text, today, to ? new RegExp(namesFor(who, to)) : null) };
   }
 
-  async function chat(who: string, text: string) {
-    push(who, { from: 'me', kind: 'text', text });
+  const YES = words('yes|yes please|ok|okay|sure|haan|han|haan ji|ji|ji haan|theek hai|pooch lo|pooch lijiye|haan pooch lo|yes ask|ask|please ask|kar do|haan kar do|हाँ|हां|जी|पूछ लो|कर दो');
+  const NO = words('no|not now|nahi|nahin|abhi nahi|no thanks|later|rehne do|नहीं|अभी नहीं');
+  const only = (re: RegExp, text: string) => text.replace(/[.,!।]/g, ' ').trim().replace(/\s+/g, ' ').replace(re, '').trim() === '';
+
+  /** Something typed or said in the box at the bottom, rather than on a card. */
+  async function chat(who: string, input: unknown, audio?: string) {
+    const text = short(input, 1000);
+    if (!text && !audio) throw new Problem('Say or type something first.');
+    const said = () => push(who, { from: 'me', kind: audio ? 'voice' : 'text', text, audio });
+    const forHelper = words('remind|yaad dila\\p{L}*|याद दिला\\p{L}*').test(text) || /[?？]\s*$/.test(text)
+      || /^(?:ask|call|when|what|who|how|where|kya|kab|kaun|kaise|kahan|क्या|कब|कौन|कैसे|कहाँ)(?![\p{L}\p{M}])/iu.test(text);
+    // Someone is waiting for an answer, so this is it, unless it's clearly meant for the helper.
+    const question = feeds.get(person(who).id)!.findLast((i) => i.ref?.type === 'reply' && i.choices && !i.picked);
+    if (question && (!forHelper || findDangers(text).length)) return act(who, question.id, audio ? 'voice' : 'message', { text, audio });
+    const open = waitingCard(who);
+    if (open?.ref?.type === 'callnote' && !forHelper) {
+      said();
+      return act(who, open.id, only(NO, text) ? 'later' : 'note', { text });
+    }
+    const choice = open && (only(NO, text) ? 'later' : only(YES, text) ? open.choices!.find((c) => c.id === 'yes' || c.id === 'butler')?.id : undefined);
+    if (open && choice && open.choices!.some((c) => c.id === choice)) {
+      said();
+      return act(who, open.id, choice);
+    }
+    said();
+    if (!text) return void push(who, { kind: 'text', text: t(who, 'I couldn’t make out the words. Could you say it again?', 'Shabd samajh nahi aaye. Phir se boliye?') });
     if (findDangers(text).length) {
       push(who, { kind: 'text', urgent: true, mood: 'concern', text: t(who, 'If someone needs help now, call 112. I’m not an emergency service.', 'Turant madad chahiye toh 112 par call karein. Main emergency service nahi hoon.') });
       return;
@@ -382,7 +420,15 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
       return addTrack(who, d);
     }
     if (to && words('ask|pooch\\p{L}*|puch\\p{L}*|call|phone|talk|baat|message|voice note|tell|bol\\p{L}*|पूछ[\\p{L}\\p{M}]*|कॉल|बात').test(text)) {
+      // "Ask Papa about the report" means the report we already know of.
+      const due = memories.findLast((m) => m.owner === who && m.about === to && m.due && m.due.what.split(' ').some((w) => w.length > 3 && words(w.replace(/[^\p{L}\p{M}]/gu, '') || '-').test(text)));
+      const card = open?.ref?.type === 'contact' && open.ref.to === to && open.ref.question ? open.ref : null;
       const topic = Object.entries(TOPIC_WORDS).find(([, re]) => re.test(text))?.[0];
+      const vague = !topic && !/\b(?:about|if|whether|kya)\b/i.test(text);
+      const matter = due ? { topic: due.topic, about: due.due!.what, question: due.due!.question ?? { id: 'due', text: `${cap(due.due!.what)}: kya hua?` } }
+        : card && vague ? { topic: card.topic, about: card.about, question: card.question } : null;
+      if (open && matter && card) open.picked = 'closed';
+      if (matter) return void offerContact(who, to, t(who, `Sure. How would you like to ask ${called(who, to)} about ${matter.about.replace(/^their /, '')}?`, `Zaroor. ${first(to)} se kaise poochein?`), matter);
       const custom = /\b(?:about|if|whether|kya)\b\s+(.{3,100})/i.exec(text)?.[1];
       const about = topic && isTopic(topic) ? TOPICS[topic].en : custom ?? 'their day';
       const question: Question = topic && isTopic(topic) ? TOPICS[topic].ask : custom ? { id: 'custom', text: `${cap(custom.replace(/[?.]$/, ''))}?` } : TOPICS.day.ask;
@@ -432,7 +478,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
       case 'ok': return advance(who);
       case 'checkin': {
         story.add('checkin');
-        startConversation(who, ref.to, { topic: 'day', about: TOPICS.day.en, question: TOPICS.day.ask });
+        startConversation(who, ref.to, ref.health ? { topic: 'health', about: TOPICS.health.en, question: FEELING } : { topic: 'day', about: TOPICS.day.en, question: TOPICS.day.ask });
         push(who, { kind: 'text', text: t(who, `Done. I’ve sent ${called(who, ref.to)} a voice note. I’ll bring you the reply.`, `${first(ref.to)} ko voice note bhej diya hai. Jawaab aate hi bataunga.`) });
         return;
       }
@@ -624,10 +670,9 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
     nextDay() {
       today = addDays(today, 1);
       story.add('nextDay');
-      // Yesterday's open cards and chats lapse.
-      for (const c of conversations) if (c.open) closeCards(c);
+      // Yesterday's offers lapse, but a question can still be answered late.
       for (const [who, feed] of feeds) {
-        for (const i of feed) if (i.choices && !i.picked && i.ref?.type !== 'details') i.picked = 'closed';
+        for (const i of feed) if (i.choices && !i.picked && i.ref?.type !== 'details' && i.ref?.type !== 'reply') i.picked = 'closed';
         advance(who);
       }
     },
@@ -677,6 +722,11 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
         contacts: PEOPLE.filter(([id]) => id !== who && id !== 'medha').map(([id, name, phone]) => ({ id, name, phone })),
         call: ongoing ? { state: ongoing.state, mine: ongoing.from === who, name: first(ongoing.from === who ? ongoing.to : ongoing.from) } : null,
         thinking: (thinking.get(who) ?? 0) > 0,
+        /** Who is waiting for an answer from this person. */
+        replyTo: (() => {
+          const ref = feeds.get(who)!.findLast((i) => i.ref?.type === 'reply' && i.choices && !i.picked)?.ref;
+          return ref?.type === 'reply' ? first(conversations.find((c) => c.id === ref.conv)!.asker) : null;
+        })(),
       };
     },
   };

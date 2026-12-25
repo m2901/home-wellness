@@ -89,6 +89,7 @@ function Composer({ voice, sample, use, submit, cancel, listening, action = 'Sen
   useEffect(() => { listening?.(state === 'recording'); }, [state]);
   useEffect(() => { // Keeps Send in view without moving the page.
     const box = root.current.closest('.body');
+    if (!box) return;
     const below = root.current.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom + 12;
     if (below > 0) box.scrollTop += below;
   }, [take, error, voice]);
@@ -201,6 +202,7 @@ function Message({ item, v, use, ask, talk, talking, listening }) {
 
 function Chat({ v, use, ask, talk, playing, listening }) {
   const [text, setText] = useState('');
+  const [talking, setTalking] = useState(false);
   const box = useRef(null);
   useEffect(() => { box.current.scrollTop = box.current.scrollHeight; }, [v.feed.length, v.thinking]);
   let last = null;
@@ -211,9 +213,10 @@ function Chat({ v, use, ask, talk, playing, listening }) {
         <${Message} key=${item.id} item=${item} v=${v} use=${use} ask=${ask} talk=${talk} listening=${listening} talking=${playing === item.id}/>`; })}
       ${v.thinking && html`<div class="msg">Thinking…</div>`}
     </div>
-    ${!!v.homes.length && html`<form class="bottom" onSubmit=${(e) => { e.preventDefault(); if (text.trim()) { ask(post('chat', { as: v.me.id, text })); setText(''); } }}>
-      <input aria-label="Ask Jadoo" onFocus=${() => listening(true)} onBlur=${() => listening(false)} placeholder=${english ? 'Ask Jadoo' : 'Jadoo se poochein'} value=${text} onInput=${(e) => setText(e.target.value)}/>
-      ${text.trim() ? html`<button class="main">Send</button>` : html`<button type="button" onClick=${() => ask(post('next', { as: v.me.id }))}>${english ? 'What’s next?' : 'Aur kuch?'}</button>`}
+    ${talking && html`<div class="say"><b>${v.replyTo ? (english ? `Your reply to ${v.replyTo}` : `${v.replyTo} ko jawaab`) : (english ? 'Talk to Jadoo' : 'Jadoo se baat karein')}</b><${Composer} voice listening=${listening} use=${use} sample=${v.feed.findLast((i) => i.kindOfCard === 'reply' && i.choices && !i.picked)?.sample} submit=${(x) => post('chat', { as: v.me.id, ...x }).then(() => setTalking(false))} cancel=${() => setTalking(false)}/></div>`}
+    ${!!v.homes.length && !talking && html`<form class="bottom" onSubmit=${(e) => { e.preventDefault(); if (text.trim()) { ask(post('chat', { as: v.me.id, text })); setText(''); } }}>
+      <input aria-label="Ask Jadoo" onFocus=${() => listening(true)} onBlur=${() => listening(false)} placeholder=${v.replyTo ? (english ? `Reply to ${v.replyTo}` : `${v.replyTo} ko jawaab dein`) : english ? 'Ask Jadoo' : 'Jadoo se poochein'} value=${text} onInput=${(e) => setText(e.target.value)}/>
+      ${text.trim() ? html`<button class="main">Send</button>` : html`<button type="button" class="main mic" aria-label=${english ? 'Speak' : 'Boliye'} onClick=${() => setTalking(true)}><${Mic}/></button><button type="button" onClick=${() => ask(post('next', { as: v.me.id }))}>${english ? 'What’s next?' : 'Aur kuch?'}</button>`}
     </form>`}`;
 }
 

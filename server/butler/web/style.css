@@ -66,6 +66,8 @@ details { margin-top: 8px; font-size: 14px; } summary { cursor: pointer; font-we
 .record { width: 72px; height: 72px; border-radius: 50%; background: var(--pink); color: #fff; margin: auto; display: grid; place-items: center; }
 .record svg { width: 28px; } .record.on { animation: pulse 1s infinite; }
 .bottom { border-top: 1px solid var(--line); padding: 8px 12px; display: flex; gap: 8px; } .bottom button { flex: none; }
+.mic { width: 44px; padding: 0; display: grid; place-items: center; } .mic svg { width: 16px; }
+.say { border-top: 1px solid var(--line); padding: 12px; max-height: 70%; overflow-y: auto; }
 .error { color: #A80F41; font-weight: 600; }
 .card { border: 1px solid var(--line); border-radius: 18px; padding: 14px; display: grid; gap: 10px; }
 .person { display: flex; gap: 12px; align-items: center; } .person > div { flex: 1; }

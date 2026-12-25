@@ -3,7 +3,7 @@ import type { Llm } from '../src/llm/llm.ts';
 import { dueDay, isDay, isFuture, PAST, showDay, type Day } from './dates.ts';
 import type { Embed, YesNo } from '../src/llm/sarvam.ts';
 import { retrieve, type Doc, type Hit } from './memory.ts';
-import { followUps, saysDone, TOPIC_WORDS, type Question } from './topics.ts';
+import { followUps, saysDone, TOPIC_WORDS, UNWELL, type Question } from './topics.ts';
 import { words } from './words.ts';
 
 export type Fact = { en: string; hi: string; topic: string; due: { day: Day; what: string; question?: Question } | null };
@@ -70,6 +70,8 @@ export function factsFrom(text: string, topic: string, today: Day): Fact[] {
       facts.push({ en: 'The report is normal', hi: 'Report normal hai', topic: 'health', due: null });
     } else if (due) {
       facts.push({ en: `“${clause}” (${showDay(due)})`, hi: `“${clause}” (${showDay(due)})`, topic: topicOf(clause, topic), due: { day: due, what: `“${clause}”` } });
+    } else if (UNWELL.test(clause) && words('tabiyat|tabiyet|tbiyat|tabyat|feeling|तबीयत|तबियत|not well|unwell').test(clause)) {
+      facts.push({ en: 'Not feeling well', hi: 'Tabiyat theek nahi', topic: 'health', due: null });
     } else if (saysDone(clause) || (clause.split(/\s+/).length <= 5 && FINE.test(clause))) {
       if (FINE.test(clause)) facts.push({ en: 'Says all is well', hi: 'Sab theek hai', topic, due: null });
     } else if (clause.split(/\s+/).length >= 3) {
@@ -100,6 +102,11 @@ export const simpleBrain: Brain = {
   },
 };
 
+/** "They are not feeling well" and "Person has fever" become "Not feeling well" and "Fever". */
+const plain = (s: string) => {
+  const short = s.trim().replace(/^(?:the )?(?:person|user|speaker|they|he|she)\s+(?:(?:is|are|was|were|has|have|had)\s+)?/i, '');
+  return short && short[0].toUpperCase() + short.slice(1);
+};
 const RELATIVE = words('tomorrow|today|yesterday|kal|parso|aaj');
 
 // The first field makes the model work out its reading before it commits to anything:
@@ -187,13 +194,14 @@ due_date: YYYY-MM-DD if the fact is a coming event worth asking about that day (
 topic_ended: true if last_answer closes the subject or nothing natural is left to ask about THIS subject. Never move to another subject.
 choice: the id of the best question from "allowed".
 own_question: only if "allowed" is empty and the topic hasn't ended: one short, natural question about the same subject in Hinglish, and the same in Devanagari, without gendered verbs. Never about health, never something already asked or known.
-Example, on 2026-03-02, last_answer "Bazaar gaya tha, kal gas cylinder aayega": facts [{"english":"Went to the market","hinglish":"Bazaar jaana hua","due_date":"","due_what":""},{"english":"Gas cylinder comes on 3 March","hinglish":"Gas cylinder 3 March ko aayega","due_date":"2026-03-03","due_what":"gas cylinder"}]`,
+Reply with compact JSON on one line, no line breaks, always with every field.
+Example, on 2026-03-02, last_answer "Bazaar gaya tha, kal gas cylinder aayega": {"reading":"Went to the market, and a gas cylinder comes tomorrow.","facts":[{"english":"Went to the market","hinglish":"Bazaar jaana hua","due_date":"","due_what":""},{"english":"Gas cylinder comes on 3 March","hinglish":"Gas cylinder 3 March ko aayega","due_date":"2026-03-03","due_what":"gas cylinder"}],"topic_ended":true,"choice":"","own_question":"","own_question_devanagari":""}`,
           user: JSON.stringify({
             today: input.today, subject: input.about, earlier: input.turns.slice(0, -1), last_question: input.turns.at(-1)!.question, last_answer: answers.at(-1), allowed: allowed.map(({ id, text }) => ({ id, text })),
             already_known: input.known.map((h) => h.text),
           }),
         }));
-        const facts = reply.facts.slice(0, 6).filter((f) => f.english.trim()).map((f): Fact => {
+        const facts = reply.facts.slice(0, 6).filter((f) => /\p{L}{2}/u.test(f.english)).map((f) => ({ ...f, english: plain(f.english) })).map((f): Fact => {
           const due = isDay(f.due_date) && f.due_date > input.today && f.due_what ? { day: f.due_date, what: f.due_what.slice(0, 60) } : null;
           const same = due && simple.facts.find((s) => s.due?.day === due.day)?.due?.question;
           // A note saying "tomorrow" is wrong a day later, so a dated one is worded here.
@@ -204,7 +212,12 @@ Example, on 2026-03-02, last_answer "Bazaar gaya tha, kal gas cylinder aayega": 
         // It sometimes returns nothing for an answer the rules can read.
         if (!facts.length) facts.push(...simple.facts);
         // Dates are the point of the reminders, so one the rules found is never lost.
-        for (const f of simple.facts) if (f.due && !facts.some((g) => g.due?.day === f.due!.day)) facts.push(f);
+        for (const f of simple.facts) {
+          if (!f.due || facts.some((g) => g.due?.day === f.due!.day)) continue;
+          const same = facts.find((g) => !g.due && (g.en.includes(showDay(f.due!.day)) || words(f.due!.what.split(' ').at(-1)!.replace(/[^\p{L}\p{M}]/gu, '') || '-').test(g.en)));
+          if (same) same.due = f.due;
+          else facts.push(f);
+        }
 
         let next: Question | null = null;
         if (!ended && !reply.topic_ended) {
