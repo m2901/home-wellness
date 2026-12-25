@@ -48,6 +48,18 @@ or marked if there is nothing else. The order is the page's own, not
 a judgement of quality. Some sites (Google Maps lists, Practo, Justdial) can't be read from a link: add a screenshot. Files go
 to Sarvam, which can keep them for up to 8 days, so don't add real medical papers.
 
+### Are we really calling more?
+
+In the Family tab, choose how often you want to call each person. Aarohi shows the last call and the last 7 days, and suggests a call
+when you fall behind, once a day at most. She never places it. Calls in the demo are pretend, and so are the earlier ones that **Skip setup** fills in.
+
+![Call goals for Papa and Mummy, with progress](docs/call-goal.png)
+
+### See what she is doing
+
+The line under her name says what she is doing now. Press her picture to see everything she did, which Sarvam model did it, and what she may do
+by herself, only after a yes, or never. Work done by the simple rules, because Sarvam was off or failed, isn't credited to Sarvam.
+
 ### Put it online
 
 `render.yaml` sets it up on [Render](https://render.com): choose New > Blueprint, pick this repository, and paste the Sarvam key when asked.

@@ -7,31 +7,31 @@ import type { Item } from './world.ts';
  */
 type Regional = {
   /** In its own script, for the picker. */
-  name: string; code: string;
+  name: string; english: string; code: string;
   /** A female Bulbul voice: v4, unless a model is given. */
   voice: string; model?: string;
   /** Danger, in case the translation fails or softens it. Only the plainest ways to say it. */
   danger: RegExp;
 };
 export const REGIONAL = {
-  ta: { name: 'தமிழ்', code: 'ta-IN', voice: 'nila_ta_customer',
+  ta: { name: 'தமிழ்', english: 'Tamil', code: 'ta-IN', voice: 'nila_ta_customer',
     danger: /(?:நெஞ்சு|மார்பு|நெஞ்சில்|மார்பில்)\s*வலி|மூச்சு\s*(?:விட\s*முடிய|திணற|வரல|வரவில்லை)|மயங்கி|மயக்கம்|மாரடைப்பு|பக்கவாதம்|கீழே\s*விழுந்|ரத்தம்\s*(?:வருது|கொட்ட|நிக்கல)|தற்கொலை|காப்பாத்து|காப்பாற்று|ஆம்புலன்ஸ்/u },
-  bn: { name: 'বাংলা', code: 'bn-IN', voice: 'roopa_bn_conversational',
+  bn: { name: 'বাংলা', english: 'Bengali', code: 'bn-IN', voice: 'roopa_bn_conversational',
     danger: /বুকে\s*(?:খুব\s*)?(?:ব্যথা|ব্যাথা|যন্ত্রণা)|শ্বাস\s*(?:কষ্ট|নিতে\s*(?:পারছি|পারছে|কষ্ট))|শ্বাসকষ্ট|অজ্ঞান|হার্ট\s*অ্যাটাক|স্ট্রোক|(?<!মনে\s*)পড়ে\s*(?:গেছি|গেছে|গিয়েছি|গিয়েছে|গেলাম)|রক্ত\s*(?:পড়ছে|বের\s*হচ্ছে|বন্ধ\s*হচ্ছে\s*না)|আত্মহত্যা|বাঁচাও|অ্যাম্বুলেন্স/u },
-  mr: { name: 'मराठी', code: 'mr-IN', voice: 'ishita_mr_conversational',
+  mr: { name: 'मराठी', english: 'Marathi', code: 'mr-IN', voice: 'ishita_mr_conversational',
     danger: /छातीत\s*(?:खूप\s*)?(?:दुख|कळ)|श्वास\s*(?:घेता\s*येत\s*नाही|घ्यायला\s*त्रास|लागतोय)|बेशुद्ध|हृदयविकार|हार्ट\s*अ[ॅटै]|अर्धांगवायू|(?:मी|आई|बाबा)\s*(?:खाली\s*)?पडल[ोेीा]|रक्त\s*(?:वाहत|थांबत\s*नाही)|आत्महत्या|वाचवा|रुग्णवाहिका/u },
-  te: { name: 'తెలుగు', code: 'te-IN', voice: 'sravani_te_companion',
+  te: { name: 'తెలుగు', english: 'Telugu', code: 'te-IN', voice: 'sravani_te_companion',
     danger: /(?:ఛాతీ|ఛాతి|ఛాతీలో|ఛాతిలో|గుండె|గుండెల్లో|గుండెలో)\s*నొప్పి|ఊపిరి\s*(?:ఆడ|అంద|తీసుకోలే)|స్పృహ|గుండెపోటు|పక్షవాతం|కింద\s*పడ|రక్తం\s*(?:కారు|వస్తో|ఆగడం)|ఆత్మహత్య|కాపాడ|అంబులెన్స్/u },
-  gu: { name: 'ગુજરાતી', code: 'gu-IN', voice: 'pooja_gu_conversational',
+  gu: { name: 'ગુજરાતી', english: 'Gujarati', code: 'gu-IN', voice: 'pooja_gu_conversational',
     danger: /છાતીમાં\s*(?:બહુ\s*|ખૂબ\s*)?(?:દુખ|દુઃખ|દર્દ)|શ્વાસ\s*(?:નથી|લેવામાં|લેવાતો|ચડ|રૂંધા)|બેભાન|બેહોશ|હાર્ટ\s*એટેક|હૃદયરોગનો\s*હુમલો|લકવો|(?:હું|પપ્પા|મમ્મી|નીચે|લપસીને)\s*પડી\s*ગ|લોહી\s*(?:નીકળ|વહે|વહી|બંધ\s*નથી)|આત્મહત્યા|બચાવો|એમ્બ્યુલન્સ/u },
-  kn: { name: 'ಕನ್ನಡ', code: 'kn-IN', voice: 'chaitra_kn_conversation',
+  kn: { name: 'ಕನ್ನಡ', english: 'Kannada', code: 'kn-IN', voice: 'chaitra_kn_conversation',
     danger: /ಎದೆ(?:ಯಲ್ಲಿ|ಯ\s*ಭಾಗದಲ್ಲಿ)?\s*(?:ತುಂಬಾ\s*)?ನೋವ|ಉಸಿರಾ(?:ಡಲು|ಡೋಕೆ|ಡಕ್ಕೆ|ಟದ)\s*(?:ಆಗ|ಕಷ್ಟ|ತೊಂದರೆ|ಸಾಧ್ಯ)|ಉಸಿರು\s*(?:ಕಟ್ಟ|ಬರ್ತಿಲ್ಲ)|ಪ್ರಜ್ಞೆ\s*(?:ತಪ್ಪ|ಇಲ್ಲ)|ಪ್ರಜ್ಞಾಹೀನ|ಹೃದಯಾಘಾತ|ಹಾರ್ಟ್\s*ಅಟ್ಯಾಕ್|ಪಾರ್ಶ್ವವಾಯು|(?:ಕೆಳಗೆ|ಜಾರಿ)\s*ಬಿದ್ದ|ರಕ್ತ\s*(?:ಬರ್ತ|ಬರುತ್ತ|ಹೊರಬರು|ಸುರಿ|ನಿಲ್ಲ)|ಆತ್ಮಹತ್ಯೆ|ಕಾಪಾಡಿ|ಆ[ಂಮ್]+ಬ್?ಯ?ುಲೆನ್ಸ್/u },
-  ml: { name: 'മലയാളം', code: 'ml-IN', voice: 'anagha_ml_companion',
+  ml: { name: 'മലയാളം', english: 'Malayalam', code: 'ml-IN', voice: 'anagha_ml_companion',
     danger: /നെഞ്ച(?:ു|്|ിൽ)?\s*(?:നല്ല\s*)?വേദന|ശ്വാസം\s*(?:മുട്ട|കിട്ടു|എടുക്കാൻ|വിടാൻ)|ശ്വസിക്കാൻ\s*(?:കഴിയ|പറ്റ|സാധിക്ക|ബുദ്ധിമുട്ട)|ബോധം\s*(?:പോയ|പോയി|കെട്ട|ഇല്ല)|ബോധമില്ല|ഹൃദയാഘാത|ഹാർട്ട്\s*അറ്റാക്ക്|പക്ഷാഘാത|(?:വഴുതി|താഴെ)\s*വീണ|വീണുപോയ|(?:ചോര|രക്തം)\s*(?:വരു|ഒഴുക|നിൽക്കു)|ആത്മഹത്യ|രക്ഷിക്ക|ആംബുലൻസ്/u },
   // Bulbul v4 has no Punjabi voice that is clearly a woman's.
-  pa: { name: 'ਪੰਜਾਬੀ', code: 'pa-IN', voice: 'ishita', model: 'bulbul:v3',
+  pa: { name: 'ਪੰਜਾਬੀ', english: 'Punjabi', code: 'pa-IN', voice: 'ishita', model: 'bulbul:v3',
     danger: /ਛਾਤੀ\s*(?:(?:ਵਿੱਚ|ਵਿਚ|['’]?ਚ)\s*)?(?:ਬਹੁਤ\s*)?(?:ਦਰਦ|ਪੀੜ)|ਸਾਹ\s*(?:ਨਹੀਂ|ਲੈਣ|ਚੜ੍ਹ|ਔਖਾ|ਘੁੱਟ)|ਬੇਹੋਸ਼|ਹਾਰਟ\s*ਅਟੈਕ|ਦਿਲ\s*ਦਾ\s*ਦੌਰਾ|ਅਧਰੰਗ|(?:ਮੈਂ|ਪਾਪਾ|ਮੰਮੀ|ਹੇਠਾਂ|ਤਿਲਕ\s*ਕੇ)\s*ਡਿੱਗ|ਖ਼?ੂਨ\s*(?:ਵਗ|ਵਹਿ|ਨਿਕਲ|ਨਹੀਂ\s*ਰੁਕ)|ਖ਼?ੁਦਕੁਸ਼ੀ|ਬਚਾਓ|ਐਂਬੂਲੈਂਸ/u },
-  od: { name: 'ଓଡ଼ିଆ', code: 'od-IN', voice: 'rashmita_or_companion',
+  od: { name: 'ଓଡ଼ିଆ', english: 'Odia', code: 'od-IN', voice: 'rashmita_or_companion',
     danger: /ଛାତି(?:ରେ)?\s*(?:ବହୁତ\s*)?(?:ଯନ୍ତ୍ରଣା|ବିନ୍ଧ|କଷ୍ଟ|ବ୍ୟଥା|ଦରଦ)|ନି[ଶଃଶ୍]+[ୱଵବ]ାସ\s*(?:ପ୍ରଶ୍ୱାସ\s*)?(?:ନେଇ|ନେବା|ବନ୍ଦ)|ଅଚେତ|ବେହୋସ|ହାର୍ଟ\s*ଆଟାକ|ହୃଦ୍?ଘାତ|ପକ୍ଷାଘାତ|(?:ତଳେ|ତଳକୁ|ମୁଁ|ଖସି)\s*ପଡ଼ି|ରକ୍ତ\s*(?:ବୋହ|ବାହାର|ବହୁ|ବନ୍ଦ)|ଆତ୍ମହତ୍ୟା|ବଞ୍ଚାଅ|ଆମ୍ବୁଲା?ନ୍ସ/u },
 } satisfies Record<string, Regional>;
 export type RegionalLang = keyof typeof REGIONAL;
@@ -99,7 +99,7 @@ export type Wording = ReturnType<typeof createWording>;
 const sourceOf = (item: { from: string; hinglish?: true }) => (item.from === 'butler' && item.hinglish ? 'hi-IN' : 'en-IN');
 
 type FeedItem = Omit<Item, 'ref' | 'task'> & { task?: { steps: { label: string }[] }; kindOfCard?: string };
-type View = { me: { lang: Lang }; thinking: boolean; feed: FeedItem[]; memories: { text: string }[]; upcoming: { text: string }[] };
+type View = { me: { lang: Lang }; thinking: boolean; status: string; ideas: string[]; feed: FeedItem[]; memories: { text: string }[]; upcoming: { text: string }[] };
 
 /** One phone in its owner's language. Names to choose from and exact details stay as they were written. */
 export function inTheirLanguage<V extends View>(view: V, wording: Wording) {
@@ -143,7 +143,7 @@ export function inTheirLanguage<V extends View>(view: V, wording: Wording) {
   const note = <T extends { text: string }>(n: T) => ({ ...n, text: wording.now(n.text, lang, true) ?? n.text });
   const ui = (text: string) => wording.now(text, lang, true) ?? text;
   return {
-    ...view, feed, thinking: view.thinking || waiting, memories: view.memories.map(note), upcoming: view.upcoming.map(note),
+    ...view, feed, thinking: view.thinking || waiting, status: ui(view.status), ideas: view.ideas.map(ui), memories: view.memories.map(note), upcoming: view.upcoming.map(note),
     locale: REGIONAL[lang].code, ui: { next: ui('What’s next?'), ask: ui('Ask Aarohi') },
   };
 }

@@ -722,3 +722,58 @@ test('an invitation is not a task, and a party that is only news is not an invit
   await w.chat('rohit', 'Shukriya! Kal office ki party hai');
   assert.doesNotMatch(texts(w, 'madhav'), /invited you/);
 });
+
+test('call goals: progress, a suggestion when behind, and never a call by itself', async () => {
+  const w = createWorld({ today: TODAY, brain: () => simpleBrain, family: ['suresh'], goals: true });
+  w.fillIn();
+  const goal = () => w.view('madhav').goals[0];
+  assert.deepEqual([goal().target, goal().done, goal().ago], [2, 1, 6]);
+  assert.match(card(w, 'madhav')!.text, /ask about his day/);
+  await pick(w, 'madhav', 'later');
+  assert.match(card(w, 'madhav')!.text, /last called your father 6 days ago\. Your goal is 2 calls a week/);
+  assert.equal(w.view('madhav').call, null);
+  await pick(w, 'madhav', 'call');
+  assert.equal(goal().done, 1, 'a call that isn’t answered doesn’t count');
+  w.call('suresh', 'accept');
+  w.call('madhav', 'end');
+  assert.match(card(w, 'madhav')!.text, /reached your goal for the week! How did the call/);
+  assert.deepEqual([goal().done, goal().ago], [2, 0]);
+  await pick(w, 'madhav', 'later');
+  assert.equal(card(w, 'madhav'), undefined, 'no second suggestion');
+  assert.throws(() => w.setGoal('madhav', 'suresh', 50), /how often/);
+  assert.throws(() => w.setGoal('madhav', 'priya', 2));
+});
+
+test('status and activity show only what was done, and credit Sarvam only when it did it', async () => {
+  let failures: number | null = 0;
+  const w = createWorld({ today: TODAY, brain: () => simpleBrain, family: ['suresh', 'seema'], failures: () => failures });
+  w.fillIn();
+  assert.equal(w.view('madhav').status, 'Waiting for you');
+  await pick(w, 'madhav', 'yes');
+  assert.equal(w.view('madhav').status, 'Waiting for Suresh');
+  const reply = pick(w, 'suresh', 'message', { text: DAD_SAYS });
+  await new Promise((go) => setImmediate(go));
+  await reply;
+  const mine = w.view('madhav').activity;
+  assert.ok(mine.some((a) => /Read Suresh’s reply/.test(a.text) && a.by?.includes('Sarvam 105B')));
+  assert.doesNotMatch(JSON.stringify(mine), /blood/i, 'no private words in the log');
+  assert.doesNotMatch(JSON.stringify(w.view('seema').activity), /Suresh/);
+  failures = null;
+  await pick(w, 'suresh', 'message', { text: 'bas thodi kamzori thi' });
+  assert.equal(w.view('madhav').activity.find((a) => /Read Suresh/.test(a.text))!.by, undefined);
+});
+
+test('every idea works when it is sent as it is', async () => {
+  for (const lang of ['en', 'hi']) {
+    const w = createWorld({ today: TODAY, brain: () => simpleBrain, family: ['suresh'] });
+    w.fillIn();
+    w.setLang('madhav', lang);
+    const [ask, remind] = w.view('madhav').ideas;
+    await w.chat('madhav', ask);
+    assert.equal(card(w, 'madhav')!.kindOfCard, 'contact', ask);
+    await w.chat('madhav', remind);
+    const track = w.view('madhav').tracks[0];
+    assert.deepEqual([track.name, track.who, track.next, track.repeat], [lang === 'en' ? 'call Papa' : 'Papa ko call', null, '2026-12-27', 'weekly'], remind);
+    assert.ok(!w.view('madhav').ideas.includes(remind));
+  }
+});

@@ -117,7 +117,7 @@ async function read(source: Source): Promise<Page> {
   return { title: file.name, text };
 }
 
-const newWorld = () => createWorld({ translate: translating, family: DEMOS[demo].family, anniversary: DEMOS[demo].anniversary && `2020-${addDays(localToday(), 1).slice(5)}`, read, think: () => (minded() ? think : null), changed: () => changed(), today: localToday(), brain: () => (minded() && smart ? smart : simpleBrain) });
+const newWorld = () => createWorld({ failures: () => (minded() ? calls.failed : null), goals: true, translate: translating, family: DEMOS[demo].family, anniversary: DEMOS[demo].anniversary && `2020-${addDays(localToday(), 1).slice(5)}`, read, think: () => (minded() ? think : null), changed: () => changed(), today: localToday(), brain: () => (minded() && smart ? smart : simpleBrain) });
 let world = newWorld();
 const recordings = new Map<string, Audio>();
 /** Makes room for an upload, or refuses it. */
@@ -199,6 +199,7 @@ const actions: Record<string, (who: string, b: Body) => unknown> = {
   addTrack: async (who, b) => world.addTrack(who, { ...b, name: await world.english(who, b.name), question: await world.english(who, b.question) }),
   removeTrack: (who, b) => world.removeTrack(who, b.id),
   forget: (who, b) => world.forget(who, b.id),
+  goal: (who, b) => world.setGoal(who, b.to, b.target),
   lang: (who, b) => { wording.retry(); world.setLang(who, b.lang); },
   next: (who) => world.whatsNext(who),
   stopTask: (who) => world.stopTask(who),
@@ -296,7 +297,9 @@ app.post('/api/transcribe/:id', async (c) => {
   const lang = world.knows(who) ? world.lang(who) : 'hi';
   spend('voice');
   try {
-    return c.json({ text: await stt.transcribe(audio, isRegional(lang) ? REGIONAL[lang].code : undefined) });
+    const text = await stt.transcribe(audio, isRegional(lang) ? REGIONAL[lang].code : undefined);
+    if (world.knows(who)) world.log(who, 'Listened to your voice note', ['Saaras']);
+    return c.json({ text });
   } catch {
     throw new Problem('Sarvam couldn’t hear that. Type the words instead.');
   } finally {
@@ -318,6 +321,7 @@ app.get('/api/speak/:item', async (c) => {
     changed();
     const audio = tts.speak(text, theirs ? { language: theirs.code, speaker: theirs.voice, model: theirs.model } : undefined);
     spoken.set(key, audio);
+    audio.then(() => world.log(who, 'Read a message aloud', ['Bulbul']), () => {});
     audio.catch(() => spoken.delete(key));
   }
   try {

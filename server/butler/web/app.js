@@ -224,6 +224,7 @@ function Chat({ v, use, types, ask, talk, playing, listening }) {
     </div>
     ${adding && html`<${Attach} v=${v} use=${use} types=${types} close=${() => setAdding(false)}/>`}
     ${talking && html`<div class="say"><b>${v.replyTo ? (english ? `Your reply to ${v.replyTo}` : `${v.replyTo} ko jawaab`) : (english ? 'Talk to Aarohi' : 'Aarohi se baat karein')}</b><${Composer} voice listening=${listening} use=${use} sample=${v.feed.findLast((i) => i.kindOfCard === 'reply' && i.choices && !i.picked)?.sample} submit=${(x) => post('chat', { as: v.me.id, ...x }).then(() => setTalking(false))} cancel=${() => setTalking(false)}/></div>`}
+    ${!!v.ideas.length && !text && !talking && !adding && html`<div class="ideas" role="group" aria-label="Ideas">${v.ideas.map((idea) => html`<button key=${idea} disabled=${v.thinking} onClick=${() => ask(post('chat', { as: v.me.id, text: idea }))}>${idea}</button>`)}</div>`}
     ${!!v.homes.length && !talking && !adding && html`<form class="bottom" onSubmit=${(e) => { e.preventDefault(); if (text.trim()) { ask(post('chat', { as: v.me.id, text })); setText(''); } }}>
       <input aria-label="Ask Aarohi" onFocus=${() => listening(true)} onBlur=${() => listening(false)} placeholder=${v.replyTo ? (english ? `Reply to ${v.replyTo}` : 'Jawaab dein') : v.ui?.ask ?? (english ? 'Ask Aarohi' : 'Poochiye')} value=${text} onInput=${(e) => setText(e.target.value)}/>
       ${text.trim() ? html`<button class="main">Send</button>` : html`<button type="button" class="mic" aria-label=${english ? 'Add a link or file' : 'Link ya file dein'} onClick=${() => setAdding(true)}><${Clip}/></button><button type="button" class="main mic" aria-label=${english ? 'Speak' : 'Boliye'} onClick=${() => setTalking(true)}><${Mic}/></button><button type="button" onClick=${() => ask(post('next', { as: v.me.id }))}>${v.ui?.next ?? (english ? 'What’s next?' : 'Aur kuch?')}</button>`}
@@ -243,16 +244,41 @@ function AddPerson({ v, home, relations, done, ask }) {
     <button class="plain" onClick=${done}>Cancel</button></div>`;
 }
 
+const OFTEN = { 0: 'No goal', 1: 'Once a week', 2: '2 times a week', 3: '3 times a week', 7: 'Every day' };
+/** The point of the app: are they really calling more? */
+function Goals({ v, ask, go }) {
+  const when = (g) => (g.ago === null ? 'No calls yet' : g.ago === 0 ? 'Last call: today' : g.ago === 1 ? 'Last call: yesterday' : `Last call: ${g.ago} days ago`);
+  return html`<section class="card goals"><h2>Call family more</h2><small>Aarohi suggests a call when you fall behind. She never calls by herself. Calls in this demo are pretend.</small>
+    ${v.goals.map((g) => html`<div class="goal" key=${g.to}><div><b>${g.name}</b><br/><small>${when(g)}</small></div>
+      <select aria-label=${`How often to call ${g.name}`} value=${g.target} onChange=${(e) => ask(post('goal', { as: v.me.id, to: g.to, target: Number(e.target.value) }))}>${Object.entries(OFTEN).map(([n, label]) => html`<option value=${n}>${label}</option>`)}</select>
+      ${!!g.target && html`<div class="bar" role="progressbar" aria-label=${`Calls with ${g.name}`} aria-valuemin="0" aria-valuemax=${g.target} aria-valuenow=${Math.min(g.done, g.target)}><i style=${`width:${Math.min(1, g.done / g.target) * 100}%`}></i></div>
+        <small>${g.done >= g.target ? 'Goal reached: ' : ''}${g.done} of ${g.target} in the last 7 days</small>`}
+      <button class=${g.target && g.done < g.target ? 'main' : ''} onClick=${() => ask(post('contact', { as: v.me.id, to: g.to })).then((ok) => ok && go('Aarohi'))}>Reach ${g.name}</button></div>`)}</section>`;
+}
+
+/** What she did, and what she may do. Behind her picture. */
+function Activity({ v, back }) {
+  return html`<div class="body activity"><button class="plain back" onClick=${back}>Back to chat</button>
+    <h2>What Aarohi did</h2><small>Only you can see this. Each label is the Sarvam model that did the work.</small>
+    ${!v.activity.length && html`<p>Nothing yet.</p>`}
+    <ul>${v.activity.map((a, i) => html`${a.day !== v.activity[i - 1]?.day && html`<li class="day">${day(a.day)}</li>`}<li>${a.text}${a.by && html`<span class="by">${a.by.map((b) => html`<i>${b}</i>`)}</span>`}</li>`)}</ul>
+    <h2>What she may do</h2>
+    <dl class="may"><dt>By herself</dt><dd>Read replies, ask a follow-up, save the main points, watch for danger, and remind you</dd>
+      <dt>Only after your yes</dt><dd>Start a conversation, send a message, link or file, and carry out steps of a plan</dd>
+      <dt>Never</dt><dd>Place a call, book or pay, or show your Vault to someone you haven’t chosen</dd></dl></div>`;
+}
+
 function Family({ v, relations, ask, go }) {
   const [name, setName] = useState('');
   const [adding, setAdding] = useState(null);
   const [editing, setEditing] = useState(null);
   const [another, setAnother] = useState(false);
   return html`<div class="body">
+    ${!!v.goals.length && html`<${Goals} v=${v} ask=${ask} go=${go}/>`}
     ${v.homes.map((h) => html`<h2 key=${h.id}>${h.name}</h2>
       ${h.members.map((m) => html`<div class="card" key=${m.id}><div class="person"><span class="face">${m.name[0]}</span>
         <div><b>${m.id === v.me.id ? 'You' : m.name}</b><br/><small>${m.status === 'accepted' ? [m.relation, m.birthday ? `birthday ${day(m.birthday)}` : m.id !== v.me.id && 'birthday not added yet', m.anniversary && `anniversary ${day(m.anniversary)}`].filter(Boolean).join(', ') : `${m.relation}, ${m.status === 'invited' ? 'waiting for an answer' : 'said no'}`}</small></div>
-        ${m.status === 'accepted' && m.id !== v.me.id && html`<button class="main" onClick=${() => ask(post('contact', { as: v.me.id, to: m.id })).then((ok) => ok && go('Aarohi'))}>Reach</button>`}</div>
+        ${''}</div>
         ${m.id === v.me.id && (editing === m.id ? html`<${DetailsForm} member=${m} submit=${(f) => post('details', { as: v.me.id, ...f }).then(() => setEditing(null))} skip=${() => setEditing(null)}/>` : html`<button class="plain" onClick=${() => setEditing(m.id)}>Edit my dates</button>`)}
       </div>`)}
       ${adding === h.id ? html`<${AddPerson} v=${v} home=${h} relations=${relations} ask=${ask} done=${() => setAdding(null)}/>` : html`<button class="main" onClick=${() => setAdding(h.id)}>Add someone</button>`}`)}
@@ -458,13 +484,14 @@ function Phone({ v, two, state: all, ask }) {
   const as = { as: v.me.id };
   return html`<div class=${`phone ${two ? 'two' : ''}`}>
     ${!v.me.loggedIn ? html`<${Login} ask=${ask}/>` : html`
-      <div class="head"><${Aarohi} mood=${mood}/>
-        <div><h2>${state.helper}</h2><p>${v.me.name.split(' ')[0]}’s assistant</p><small>${day(v.today, { weekday: 'long', day: 'numeric', month: 'long' })}</small></div>
+      <div class="head"><button class="who-am-i" aria-expanded=${tab === 'Activity'} aria-label=${`${state.helper}, ${v.me.name.split(' ')[0]}’s assistant. ${v.status}. See what she did`} onClick=${() => setTab(tab === 'Activity' ? 'Aarohi' : 'Activity')}><${Aarohi} mood=${mood}/>
+        <span><b>${state.helper}</b><span>${v.me.name.split(' ')[0]}’s assistant</span><small class=${v.busy ? 'busy' : ''}>${v.status}</small><u>See activity</u></span></button>
         <select class="lang" aria-label="Aarohi’s language" value=${v.me.lang} onChange=${(e) => ask(post('lang', { ...as, lang: e.target.value }))}>${Object.entries(state.languages[v.me.lang] ? state.languages : { ...state.languages, [v.me.lang]: v.me.lang }).map(([id, name]) => html`<option value=${id}>${name}</option>`)}</select></div>
       ${v.invitations.map((i) => html`<div class="body" style="flex:none" key=${i.id}><div class="card"><h3>${i.by} invites you to ${i.name}</h3>
         <small>Aarohi will pass on questions from people in this home. What you send, and the main points from it, including about your health, go to the person who asked. You can always say “Abhi nahi”.</small>
         <div class="row"><button class="main grow" onClick=${() => ask(post('respond', { ...as, home: i.id, accept: true }))}>Accept</button><button onClick=${() => ask(post('respond', { ...as, home: i.id, accept: false }))}>No thanks</button></div></div></div>`)}
       ${tab === 'Aarohi' && html`<${Chat} v=${v} types=${state.fileTypes} use=${state.use} ask=${ask} talk=${talk} playing=${playing} listening=${setListening}/>`}
+      ${tab === 'Activity' && html`<${Activity} v=${v} back=${() => setTab('Aarohi')}/>`}
       ${tab === 'Family' && html`<${Family} v=${v} relations=${state.relations} ask=${ask} go=${setTab}/>`}
       ${tab === 'Notes' && html`<${Notes} v=${v} ask=${ask}/>`}
       ${tab === 'Tracks' && html`<${Tracks} v=${v} ask=${ask} use=${state.use} repeats=${state.repeats} listening=${setListening}/>`}
@@ -501,6 +528,9 @@ const STORY = {
 const VAULT_STORY = [
   ['vaultAdd', 'Papa adds something important', 'In the Vault tab on his phone. There’s a sample policy to try.'], ['vaultNote', 'Adds an instruction', 'Try: Contact my CA for tax matters.'],
   ['vaultSummary', 'Aarohi puts together the Legacy Summary'], ['vaultShare', 'Papa chooses what Madhav can see'], ['vaultOpen', 'Madhav opens it', 'In the Vault tab on his phone.'],
+];
+const GOAL_STORY = [
+  ['goalSet', 'Choose how often to call', 'In the Family tab. Then press Reach, and Call.'], ['called', 'Call, and answer on the other phone'], ['goalNudge', 'Aarohi suggests a call when you fall behind'],
 ];
 const AGENT_STORY = [
   ['agent', 'Tell her what to plan', 'Type “Papa ke operation ki tayyari karni hai”, or “Priya ke liye dinner plan karo”.'], ['approved', 'Say yes to a step', 'Nothing is sent or saved without it.'], ['agentDone', 'She finishes and says what is left'],
@@ -577,7 +607,7 @@ function App() {
     <main class="stage">
       <section><div class="caption"><h2>Madhav’s phone</h2></div><${Phone} key=${`m${world.current}`} v=${state.views.madhav} state=${state} ask=${ask}/></section>
       <aside class="guide"><${Story} key=${state.demo} steps=${STORY[state.demo]} done=${state.story}/>
-        <section class="more"><h3>More to try</h3><${More} title="Give Aarohi a whole task" steps=${AGENT_STORY} done=${state.story}/>${state.demo === '1' && html`<${More} title="Legacy Vault" steps=${VAULT_STORY} done=${state.story}/>`}</section>
+        <section class="more"><h3>More to try</h3><${More} title="Set a call goal" steps=${GOAL_STORY} done=${state.story}/><${More} title="Give Aarohi a whole task" steps=${AGENT_STORY} done=${state.story}/>${state.demo === '1' && html`<${More} title="Legacy Vault" steps=${VAULT_STORY} done=${state.story}/>`}</section>
         <details class="services"><summary>Powered by Sarvam <small>${state.calls.mind + state.calls.voice} requests</small></summary>
           <label><input type="checkbox" checked=${state.use.mind} disabled=${!state.available} onChange=${(e) => ask(post('use', { mind: e.target.checked }))}/><span>Understanding<br/><small>Sarvam 105B, Translate, Vision, Prism and embeddings. ${state.calls.mind} requests${state.calls.failed ? `, ${state.calls.failed} failed` : ''}</small></span></label>
           <label><input type="checkbox" checked=${state.use.voice} disabled=${!state.available} onChange=${(e) => ask(post('use', { voice: e.target.checked }))}/><span>Voice<br/><small>Saaras listens, Bulbul speaks. ${state.calls.voice} requests</small></span></label>
