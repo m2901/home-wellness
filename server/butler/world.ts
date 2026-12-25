@@ -3,7 +3,7 @@ import { findDangers } from '../src/conversation/emergency-words.ts';
 import { factsFrom, type Analysis, type Brain } from './brain.ts';
 import { addDays, daysBetween, isDay, isRepeat, nextRepeat, nextYearly, REPEATS, showDay, type Day, type Repeat } from './dates.ts';
 import type { Doc, Hit, Memory } from './memory.ts';
-import { isTopic, SAMPLE_ANSWERS, TOPIC_WORDS, TOPICS, UNWELL, type Question } from './topics.ts';
+import { isTopic, OPERATION, SAMPLE_ANSWERS, TOPIC_WORDS, TOPICS, UNWELL, type Question } from './topics.ts';
 import { draftTrack } from './tracks.ts';
 import { words } from './words.ts';
 
@@ -27,6 +27,7 @@ type Ref =
   | { type: 'contact'; to: string; topic: string; about: string; question?: Question }
   | { type: 'reply'; conv: string }
   | { type: 'topics'; to: string }
+  | { type: 'todo'; memory: string; to: string }
   | { type: 'callnote'; to: string; topic: string };
 export type Item = {
   id: string; day: Day; from: 'butler' | 'me' | string;
@@ -38,6 +39,8 @@ export type Item = {
   audio?: string;
   lines?: string[];
   sources?: { text: string; source: string; day: Day | null }[];
+  /** Opened by the person, in their own browser. */
+  link?: { label: string; url: string };
   choices?: Choice[]; picked?: string; urgent?: true;
   /** How the helper looks while this is the latest news. */
   mood?: 'happy' | 'concern';
@@ -188,6 +191,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
       }
       return true;
     }
+    if (offerTodo(who, false)) return true;
     for (const s of tracks.filter((s) => s.owner === who && s.next && s.next <= today)) {
       const on = s.next!;
       s.next = nextRepeat(s.from, s.repeat, today);
@@ -208,6 +212,29 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
     return false;
   }
 
+  const openTodos = (who: string) => memories.filter((m) => m.owner === who && m.todo && !m.todo.done);
+  /** Brings up something still to be done, once a day until it is. "What's next?" brings it up again. */
+  function offerTodo(who: string, again: boolean): boolean {
+    const m = openTodos(who).find((m) => m.todo!.next <= today || (again && once(`${who}:todo:${m.id}:${today}`)));
+    if (!m) return false;
+    m.todo!.next = addDays(today, 1);
+    story.add('todo');
+    const self = m.about === who;
+    const hospital = words('hospitals?|अस्पताल|हॉस्पिटल').test(`${m.en} ${m.source}`);
+    push(who, {
+      kind: 'text', mood: m.topic === 'health' ? 'concern' : undefined,
+      text: self ? t(who, `Still to do: ${m.en}.`, `Yeh karna baaki hai: ${m.hi}.`) : t(who, `Still to do for ${called(who, m.about)}: ${m.en}. How would you like to go ahead?`, `${first(m.about)} ke liye karna baaki hai: ${m.hi}. Aage kaise badhein?`),
+      ...(hospital ? { link: { label: t(who, 'Look for hospitals nearby', 'Aas-paas ke hospital dekhein'), url: 'https://www.google.com/maps/search/hospitals+near+me' } } : {}),
+      choices: [
+        { id: 'done', label: t(who, 'It’s done', 'Ho gaya') },
+        ...(self ? [] : contactChoices(who, m.about, null).slice(0, 3)),
+        { id: 'later', label: t(who, 'Remind me tomorrow', 'Kal yaad dilana') },
+      ],
+      ref: { type: 'todo', memory: m.id, to: m.about },
+    });
+    return true;
+  }
+
   /** "Should I talk to your father and ask about his day?" */
   function offerCheckIn(who: string): boolean {
     const lastTalk = (id: string) => conversations.findLastIndex((c) => c.asker === who && c.teller === id && !c.plain);
@@ -218,7 +245,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
     const their = { male: 'his', female: 'her', '': 'their' }[person(to).gender];
     // News is quoted only when the question is about it. Quoting a report and then asking "how was your day?" makes no sense.
     const ill = memories.findLast((m) => m.owner === who && m.about === to && m.day < today && daysBetween(m.day, today) <= 3 && m.topic === 'health');
-    const open = ill && UNWELL.test(`${ill.en} ${ill.source}`) ? ill : null;
+    const open = ill && (UNWELL.test(`${ill.en} ${ill.source}`) || OPERATION.test(`${ill.en} ${ill.source}`)) ? ill : null;
     push(who, { kind: 'text', mood: open ? 'concern' : undefined,
       text: open ? t(who, `On ${showDay(open.day)} I noted about ${name}: ${open.en}. Should I ask about ${their} health today?`, `${showDay(open.day)} ko ${first(to)} ke baare mein: ${open.hi}. Aaj unki tabiyat pooch loon?`)
         : t(who, `Should I talk to ${name} and ask about ${their} day?`, `Kya main ${first(to)} se baat karke unka haal pooch loon?`),
@@ -278,10 +305,21 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
   function remember(owner: string, about: string, facts: Analysis['facts'], source: string): Memory[] {
     const known = memories.filter((m) => m.owner === owner && m.about === about);
     // Said again, or the same event named again: keep the first.
-    const isNew = (f: Analysis['facts'][number]) => !known.some((m) => (m.day === today && m.en.toLowerCase() === f.en.toLowerCase())
-      || (m.due && f.due && m.due.day === f.due.day && m.due.what.split(' ').at(-1) === f.due.what.split(' ').at(-1)));
+    const gist = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).filter((w) => !/^(?:a|an|the|is|are|was|will|be|to|for|of|on|has|have|needs?|needed)$/.test(w)));
+    const alike = (a: string, b: string) => {
+      const [x, y] = [gist(a), gist(b)];
+      const shared = [...y].filter((w) => x.has(w)).length;
+      // Nearly the same, or nothing in it that the first didn't say.
+      return shared > 0 && (shared === y.size || shared / Math.max(x.size, y.size) >= 0.75);
+    };
+    const isNew = (f: Analysis['facts'][number]) => !known.some((m) => {
+      const same = (m.day === today && alike(m.en, f.en)) || (m.todo && !m.todo.done && f.todo && alike(m.en, f.en))
+        || (m.due && f.due && m.due.day === f.due.day && m.due.what.split(' ').at(-1) === f.due.what.split(' ').at(-1));
+      if (same && f.todo) m.todo ??= { done: false, next: today };
+      return same;
+    });
     return facts.filter(isNew).map((f) => {
-      const m: Memory = { id: randomUUID(), owner, about, topic: f.topic, en: f.en, hi: f.hi, source, day: today, due: f.due, reminded: false };
+      const m: Memory = { id: randomUUID(), owner, about, topic: f.topic, en: f.en, hi: f.hi, source, day: today, due: f.due, reminded: false, todo: f.todo ? { done: false, next: today } : null };
       memories.push(m);
       return m;
     });
@@ -327,7 +365,9 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
       story.add('summary');
       push(c.asker, { kind: 'summary', mood: learned.some((m) => m.topic === 'health' && m.due) ? 'concern' : 'happy', text: t(c.asker, `Saved about ${called(c.asker, c.teller)}:`, `${first(c.teller)} ke baare mein yaad rakha:`), lines: learned.map((m) => t(c.asker, m.en, m.hi)) });
     }
-    if (!c.plain && c.turns.length) offerTopics(c.asker, c.teller);
+    // Something to do matters more than another topic.
+    const todo = learned.some((m) => m.todo && !m.todo.done);
+    if (!c.plain && c.turns.length && !todo) offerTopics(c.asker, c.teller);
     advance(c.asker);
   }
 
@@ -347,7 +387,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
   /** Everything this person's butler may use: their own notes, plus dates of people in their homes. */
   function docs(who: string): Doc[] {
     const all: Doc[] = [
-      ...memories.filter((m) => m.owner === who).map((m) => ({ id: m.id, owner: who, about: m.about, text: m.about === who ? t(who, m.en, m.hi) : `${first(m.about)}: ${t(who, m.en, m.hi)}`, source: m.source, day: m.day })),
+      ...memories.filter((m) => m.owner === who).map((m) => ({ id: m.id, owner: who, about: m.about, text: `${m.about === who ? '' : `${first(m.about)}: `}${t(who, m.en, m.hi)}${m.todo ? (m.todo.done ? ' (done)' : ' (still to do)') : ''}`, source: m.source, day: m.day })),
       ...events(who).map((e) => ({ id: `${e.kind}:${e.id}`, owner: who, about: e.id, text: `${first(e.id)}’s ${e.kind} is on ${showDay(e.day)}`, source: 'Family dates', day: null })),
       ...tracks.filter((s) => s.owner === who && s.next).map((s) => ({ id: s.id, owner: who, about: s.who ?? who, text: `${s.who ? `Ask ${first(s.who)} about ${s.name}` : s.name}: ${showDay(s.next!)}`, source: 'Tracks', day: null })),
     ];
@@ -412,6 +452,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
       push(who, { kind: 'text', urgent: true, mood: 'concern', text: t(who, 'If someone needs help now, call 112. I’m not an emergency service.', 'Turant madad chahiye toh 112 par call karein. Main emergency service nahi hoon.') });
       return;
     }
+    if (/^(?:what(?:’|')?s next|what next|what should i do|what do i (?:have|need) to do|aur kuch|aage kya|ab kya karna|mujhe kya karna|kya karna (?:hai|baaki)|आगे क्या|अब क्या करना|मुझे क्या करना)/i.test(text)) return whatsNext(who);
     const to = mentioned(who, text);
     const wantsReminder = words('remind|yaad dila\\p{L}*|याद दिला\\p{L}*').test(text);
     if (wantsReminder) {
@@ -454,6 +495,15 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
     } else push(who, { kind: 'text', text: t(who, 'I don’t know that yet.', 'Yeh mujhe abhi nahi pata.') });
   }
 
+  /** "What's next?" */
+  function whatsNext(who: string) {
+    if (waitingCard(who)) return void push(who, { kind: 'text', text: t(who, 'There’s still a card above waiting for you.', 'Upar ek card aapka intezaar kar raha hai.') });
+    if (nextNudge(who) || offerTodo(who, true) || offerCheckIn(who)) return;
+    const open = openTodos(who);
+    if (open.length) push(who, { kind: 'summary', text: t(who, 'Nothing new, but this is still to do:', 'Naya kuch nahi, par yeh karna baaki hai:'), lines: open.map((m) => `${m.about === who ? '' : `${first(m.about)}: `}${t(who, m.en, m.hi)}`) });
+    else push(who, { kind: 'text', text: t(who, 'Nothing more for today.', 'Aaj ke liye bas itna hi.') });
+  }
+
   // Cards
 
   type Input = { text?: unknown; audio?: unknown; birthday?: unknown; anniversary?: unknown; gender?: unknown };
@@ -490,6 +540,19 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
         offerContact(who, ref.to, t(who, `Do you want to call ${called(who, ref.to)}, or send a voice message about ${name.replace(/^their /, '')}?`, `${first(ref.to)} ko call karein, ya voice note bhejein?`),
           { topic: topic ? choice : 'track', about: name, question: topic ? topic.ask : { id: 'track', text: track!.question } });
         return;
+      }
+      case 'todo': {
+        const m = memories.find((x) => x.id === ref.memory);
+        if (choice === 'done') {
+          if (m?.todo) m.todo.done = true;
+          if (ref.to === who) return advance(who);
+          return void offerContact(who, ref.to, t(who, `Well done. Do you want to tell ${called(who, ref.to)}?`, `Bahut achha. ${first(ref.to)} ko bata dein?`), { topic: 'free', about: 'good news' });
+        }
+        if (choice === 'call') return void startCall(who, ref.to, m?.topic ?? 'health');
+        startConversation(who, ref.to, { topic: m?.topic ?? 'free', about: m?.en ?? 'this', note: { text, audio, voice: choice === 'voice' } });
+        push(who, { from: 'me', kind: choice === 'voice' ? 'voice' : 'text', text, audio });
+        push(who, { kind: 'text', text: t(who, `Sent to ${called(who, ref.to)}.`, `${first(ref.to)} ko bhej diya.`) });
+        return advance(who);
       }
       case 'contact': {
         if (choice === 'call') return void startCall(who, ref.to, ref.topic);
@@ -632,6 +695,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
     return [
       ...tracks.filter((s) => s.owner === who && s.next).map((s) => ({ id: s.id, kind: 'track' as const, date: s.next!, text: s.who ? `Ask ${first(s.who)} about ${s.name}` : cap(s.name), repeat: REPEATS[s.repeat] as string })),
       ...memories.filter((m) => m.owner === who && m.due && !m.reminded).map((m) => ({ id: m.id, kind: 'note' as const, date: m.due!.day, text: `${m.about === who ? '' : `${first(m.about)}: `}${m.due!.what}`, repeat: 'once' })),
+      ...openTodos(who).filter((m) => !m.due).map((m) => ({ id: m.id, kind: 'todo' as const, date: m.todo!.next, text: `${m.about === who ? '' : `${first(m.about)}: `}${t(who, m.en, m.hi)}`, repeat: 'to do' })),
       ...events(who).filter((e) => e.id !== who).map((e) => ({ id: `${e.kind}:${e.id}`, kind: 'family' as const, date: e.day, text: `${first(e.id)}’s ${e.kind}`, repeat: 'every year' })),
     ].sort((a, b) => a.date.localeCompare(b.date));
   }
@@ -640,13 +704,21 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
     login, createHome, invite, respond, act, chat, call, addTrack,
     draft,
     saveDetails(who: string, input: Input) { saveDetails(who, input); advance(who); },
+    finishTodo(who: string, id: unknown) {
+      const m = openTodos(who).find((x) => x.id === id);
+      if (m) m.todo!.done = true;
+    },
     moveReminder(who: string, id: unknown, date: unknown) {
       checkDate(date);
       const track = tracks.find((s) => s.owner === who && s.id === id && s.next);
       const note = memories.find((m) => m.owner === who && m.id === id && m.due && !m.reminded);
       if (track) track.from = track.next = date;
       else if (note) note.due = { ...note.due!, day: date };
-      else throw new Problem('That reminder is no longer there.');
+      else {
+        const todo = openTodos(who).find((m) => m.id === id);
+        if (!todo) throw new Problem('That reminder is no longer there.');
+        todo.todo!.next = date;
+      }
       advance(who);
     },
     removeTrack(who: string, id: unknown) {
@@ -662,11 +734,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
       mustKnow(who, to);
       offerContact(who, to, t(who, `How would you like to reach ${called(who, to)}?`, `${first(to)} se kaise baat karein?`), { topic: 'free', about: 'a hello' });
     },
-    /** "Anything for me?" */
-    whatsNext(who: string) {
-      if (waitingCard(who)) return void push(who, { kind: 'text', text: t(who, 'There’s still a card above waiting for you.', 'Upar ek card aapka intezaar kar raha hai.') });
-      if (!nextNudge(who) && !offerCheckIn(who)) push(who, { kind: 'text', text: t(who, 'Nothing more for today.', 'Aaj ke liye bas itna hi.') });
-    },
+    whatsNext,
     nextDay() {
       today = addDays(today, 1);
       story.add('nextDay');
@@ -716,7 +784,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
           return { id: h.id, name: h.name, by: first(by) };
         }),
         feed: feeds.get(who)!.map(({ ref, ...i }) => ({ ...i, kindOfCard: ref?.type, fromName: people.has(i.from) ? first(i.from) : undefined })),
-        memories: memories.filter((m) => m.owner === who).map((m) => ({ id: m.id, about: m.about, name: m.about === who ? 'You' : first(m.about), text: t(who, m.en, m.hi), source: m.source, day: m.day, due: m.due?.day ?? null })),
+        memories: memories.filter((m) => m.owner === who).map((m) => ({ id: m.id, about: m.about, name: m.about === who ? 'You' : first(m.about), text: t(who, m.en, m.hi), source: m.source, day: m.day, due: m.due?.day ?? null, todo: m.todo ? (m.todo.done ? 'done' : 'open') : null })),
         tracks: tracks.filter((s) => s.owner === who).map((s) => ({ ...s, whoName: s.who && first(s.who) })),
         upcoming: upcoming(who),
         contacts: PEOPLE.filter(([id]) => id !== who && id !== 'medha').map(([id, name, phone]) => ({ id, name, phone })),

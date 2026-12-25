@@ -183,7 +183,7 @@ test('smart brain: health questions come from code, dates survive, failures fall
   const result = await smart.analyse(input);
   assert.equal(result.next?.id, 'doctor.why');
   assert.ok(result.facts.some((f) => f.due?.day === '2026-12-26'));
-  const vague = { ...reply, facts: [{ english: 'Tiles will be laid tomorrow', hinglish: 'Kal tiles lagengi', due_date: '2026-12-26', due_what: 'tiles' }] };
+  const vague = { ...reply, facts: [{ english: 'Tiles will be laid tomorrow', hinglish: 'Kal tiles lagengi', due_date: '2026-12-26', due_what: 'tiles', to_do: false }] };
   const dated = await brain(async () => vague).analyse(input);
   assert.equal(dated.facts[0].en, 'Tiles: 26 December');
   const broken = brain(async () => { throw new LlmError('down', { retryable: true }); });
@@ -329,4 +329,44 @@ test('Jadoo can send the wish, and late replies still arrive', async () => {
   w.nextDay();
   await w.chat('anil', 'Thank you Medha');
   assert.match(texts(w, 'medha'), /Thank you Medha/);
+});
+
+test('things to do: raised after the chat, by “what’s next”, and daily until done', async () => {
+  const w = filled();
+  await pick(w, 'suresh', 'later');
+  await pick(w, 'medha', 'later');
+  await pick(w, 'medha', 'yes');
+  await w.chat('suresh', 'report aa gayi, operation ka bola hai, hospital dekhna padega');
+  assert.match(card(w, 'suresh')!.text, /Operation kis cheez ka/, 'not “what did the doctor say” again');
+  await w.chat('suresh', 'bas');
+  const todo = card(w, 'medha')!;
+  assert.match(todo.text, /Still to do for your father: .*hospital dekhna padega/);
+  assert.match(todo.link!.url, /hospitals/);
+  assert.ok(w.view('medha').upcoming.some((u) => u.kind === 'todo'));
+  await pick(w, 'medha', 'later');
+  while (card(w, 'medha')) await pick(w, 'medha', 'later');
+  await w.chat('medha', 'what’s next?');
+  assert.match(card(w, 'medha')!.text, /Still to do for your father/);
+  await pick(w, 'medha', 'later');
+  for (let i = 0; i < 8; i++) { if (card(w, 'medha')) await pick(w, 'medha', 'later'); else w.whatsNext('medha'); }
+  while (card(w, 'medha')) await pick(w, 'medha', 'later');
+  w.whatsNext('medha');
+  assert.match(texts(w, 'medha').split('\n').at(-1)!, /still to do: \| Suresh: .*hospital/, 'never “nothing” while something is open');
+
+  w.nextDay();
+  assert.match(card(w, 'medha')!.text, /Still to do for your father/);
+  await pick(w, 'medha', 'done');
+  assert.match(card(w, 'medha')!.text, /tell your father/);
+  w.nextDay();
+  assert.doesNotMatch(card(w, 'medha')?.text ?? '', /Still to do/);
+  assert.equal(w.view('priya').memories.length, 0);
+});
+
+test('sarvam: only actions become things to do', async () => {
+  const fact = (english: string) => ({ english, hinglish: english, due_date: '', due_what: '', to_do: true });
+  const reply = { reading: '', facts: [fact('A small operation is needed'), fact('Need to search for a hospital')], topic_ended: true, choice: '', own_question: '', own_question_devanagari: '' };
+  const llm = { completeJson: async () => reply };
+  const brain = sarvamBrain({ llm, talk: llm, yesNo: async () => 0, embed: async () => [], onCall() {}, onFail() {} });
+  const { facts } = await brain.analyse({ topic: 'health', about: 'report', today: TODAY, asked: [], known: [], turns: [{ question: 'Report aa gayi?', answer: 'hospital dekhna padega' }] });
+  assert.deepEqual(facts.map((f) => [f.en, !!f.todo]), [['A small operation is needed', false], ['Search for a hospital', true]]);
 });

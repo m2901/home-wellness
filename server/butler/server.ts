@@ -88,6 +88,7 @@ const actions: Record<string, (who: string, b: Body) => unknown> = {
   contact: (who, b) => world.contact(who, String(b.to)),
   details: (who, b) => world.saveDetails(who, b),
   moveReminder: (who, b) => world.moveReminder(who, b.id, b.date),
+  finishTodo: (who, b) => world.finishTodo(who, b.id),
   addTrack: (who, b) => world.addTrack(who, b),
   removeTrack: (who, b) => world.removeTrack(who, b.id),
   forget: (who, b) => world.forget(who, b.id),

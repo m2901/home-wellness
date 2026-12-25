@@ -193,6 +193,7 @@ function Message({ item, v, use, ask, talk, talking, listening }) {
     ${item.lines && html`<ul>${item.lines.map((l) => html`<li>${l}</li>`)}</ul>`}
     ${item.sources && html`<details><summary>Where I got this</summary>${item.sources.map((s) => html`<p>${s.text}<br/><small>${s.source}${s.day ? `, ${day(s.day)}` : ''}</small></p>`)}</details>`}
     ${open && item.kind === 'details' && html`<${DetailsForm} member=${v.me} cancel="Skip" submit=${(f) => act('save', f)} skip=${() => ask(act('later'))}/>`}
+    ${item.link && html`<p><a class="link" href=${item.link.url} target="_blank" rel="noreferrer">${item.link.label}</a></p>`}
     ${open && item.kind !== 'details' && (writing
       ? html`<${Composer} voice=${writing !== 'message'} key=${writing} sample=${item.sample} listening=${listening} use=${use} submit=${(x) => act(writing, x)} cancel=${() => setWriting(null)}/>`
       : html`<div class="choices">${item.choices.map((c) => html`<button class=${c.id === 'later' && item.choices.length > 1 ? 'quiet' : ''} onClick=${() => (['voice', 'message', 'note'].includes(c.id) ? setWriting(c.id) : ask(act(c.id)))}>${c.label}</button>`)}</div>`)}
@@ -257,7 +258,7 @@ function Notes({ v, ask }) {
   return html`<div class="body"><h2>Notes</h2><small>What Jadoo remembers for you. Only you can see this.</small>
     ${!v.memories.length && html`<p>Nothing yet. I save the main points when someone replies to you.</p>`}
     ${Object.entries(about).map(([name, list]) => html`<div class="card" key=${name}><h3>${name}</h3>
-      ${list.map((m) => html`<div class="person" key=${m.id}><div>${m.text}<br/><small>${m.text.includes(m.source) ? '' : `“${m.source}”, `}saved ${day(m.day)}${m.due ? html`<br/><b>Reminder: ${day(m.due)}</b>` : ''}</small></div><button class="plain" aria-label=${`Forget: ${m.text}`} onClick=${() => ask(post('forget', { as: v.me.id, id: m.id }))}>Forget</button></div>`)}</div>`)}
+      ${list.map((m) => html`<div class="person" key=${m.id}><div>${m.text}<br/><small>${m.text.includes(m.source) ? '' : `“${m.source}”, `}saved ${day(m.day)}${m.due ? html`<br/><b>Reminder: ${day(m.due)}</b>` : ''}${m.todo ? html`<br/><b>${m.todo === 'open' ? 'To do' : 'Done'}</b>` : ''}</small></div><button class="plain" aria-label=${`Forget: ${m.text}`} onClick=${() => ask(post('forget', { as: v.me.id, id: m.id }))}>Forget</button></div>`)}</div>`)}
   </div>`;
 }
 
@@ -283,7 +284,7 @@ function Tracks({ v, ask, use, repeats, listening }) {
       ${!v.upcoming.length && html`<p>No reminders yet.</p>`}
       ${v.upcoming.map((u) => html`<div class="card track" key=${u.id}><div class="when"><b>${day(u.date, { day: 'numeric' })}</b>${day(u.date, { month: 'short' })}</div><div><b>${u.text}</b><br/><small>${day(u.date, { weekday: 'long' })}, ${u.repeat}</small>
         ${u.kind !== 'family' && html`<div class="row"><input class="grow" type="date" aria-label=${`Date for ${u.text}`} min=${v.today} value=${u.date} onChange=${(e) => e.target.value && ask(post('moveReminder', { as: v.me.id, id: u.id, date: e.target.value }))}/>
-          <button class="plain" aria-label=${`Remove ${u.text}`} onClick=${() => ask(post(u.kind === 'track' ? 'removeTrack' : 'forget', { as: v.me.id, id: u.id }))}>Remove</button></div>`}</div></div>`)}`}
+          <button class="plain" aria-label=${`${u.kind === 'todo' ? 'Done' : 'Remove'}: ${u.text}`} onClick=${() => ask(post({ track: 'removeTrack', todo: 'finishTodo' }[u.kind] ?? 'forget', { as: v.me.id, id: u.id }))}>${u.kind === 'todo' ? 'Done' : 'Remove'}</button></div>`}</div></div>`)}`}
     ${mode === 'voice' && html`<p>For example: “Papa se roz ghar ke construction ke baare mein poochna”.</p>
       <${Composer} voice listening=${listening} use=${use} action="Next" sample="Papa se roz ghar ke construction ke baare mein poochna" submit=${read} cancel=${() => setMode('list')}/>`}
     ${mode === 'form' && html`<p>Check the details before saving.</p><form class="card" onSubmit=${(e) => { e.preventDefault(); ask(post('addTrack', { as: v.me.id, ...f })).then((ok) => ok && setMode('list')); }}>
@@ -344,6 +345,7 @@ const STORY = [
   ['login', 'Medha logs in'], ['home', 'Creates the home “Sharmas”'], ['invite', 'Invites the family'], ['accept', 'They accept', 'Pick each person above the right phone.'],
   ['details', 'Each person adds their own dates', 'On the right phone, under the welcome.'], ['event', 'Jadoo spots a birthday today', 'On the right phone, use today’s date.'], ['checkin', 'Jadoo offers to ask about Papa’s day'],
   ['reply', 'Papa answers by voice'], ['followup', 'Jadoo asks only what fits'], ['summary', 'The main points are saved as notes'], ['topic', 'Offers food, sleep, social and more'],
+  ['todo', 'Brings up what still has to be done', 'Papa says: hospital dekhna padega.'],
   ['track', 'Medha records a reminder', 'In the Tracks tab.'], ['ask', 'Asks Jadoo from the notes', 'Try: Papa ki report kab aayegi?'], ['nextDay', 'Next day', 'Press the button at the top.'], ['reminder', 'Jadoo remembers the report'],
 ];
 

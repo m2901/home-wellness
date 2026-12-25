@@ -24,6 +24,11 @@ export const TOPIC_WORDS: Record<Exclude<TopicId, 'day'>, RegExp> = {
 /** Feeling ill, including "theek nahi", which must never be read as "theek". */
 export const UNWELL = words('not (?:feeling )?(?:well|good|ok|okay)|unwell|sick|bimar|beemar|(?:theek|thik|achhi|acchi) (?:nahi|nahin|nai|nhi)|kharab|kamzori|bukhar|fever|dard|pain|khansi|बीमार|(?:ठीक|अच्छी) (?:नहीं|नही)|ख़राब|खराब|कमज़ोरी|बुखार|दर्द|खांसी|खाँसी');
 
+export const OPERATION = words('operation|surgery|admit|ऑपरेशन|ऑपरेसन|सर्जरी|भर्ती');
+/** Something still has to be done: "hospital dekhna padega", "dawai lani hai". */
+export const TO_DO = words('(?:\\p{L}+n[aei]) (?:hai|hain|he|hoga|hogi|padega|padegi|padenge|parega)|chahiye|need to|have to|has to|must'
+  + '|[\\p{L}\\p{M}]+(?:ना|नी|ने) (?:है|हैं|होगा|होगी|पड़ेगा|पड़ेगी|पड़ेंगे|पड़ेगा|पड़ेगी|पड़ेंगे)|चाहिए');
+
 const DOCTOR = '(?:doctor|doc|dr|hospital|clinic|डॉक्टर|अस्पताल|हॉस्पिटल)';
 const FINE = 'normal|theek|thik|ठीक|नॉर्मल|fine';
 
@@ -32,13 +37,17 @@ const FINE = 'normal|theek|thik|ठीक|नॉर्मल|fine';
  * the subject: when a situation has no question left, the topic has ended.
  */
 const SITUATIONS: { when: RegExp; ask: FollowUp[] }[] = [
+  { when: OPERATION, ask: [
+    { id: 'operation.what', text: 'Operation kis cheez ka hai?', speech: 'ऑपरेशन किस चीज़ का है?' },
+    { id: 'operation.when', text: 'Doctor ne kab tak karwane ko kaha hai?', speech: 'डॉक्टर ने कब तक करवाने को कहा है?', known: words('tak|hafte|din mein|mahine|तक|हफ्ते|दिन में|महीने') },
+  ] },
   { when: words('report (?:aa|mil|a) (?:gayi|gyi|gai)|रिपोर्ट (?:आ|मिल) (?:गई|गयी)'), ask: [
     { id: 'report.result', text: 'Report mein kya aaya?', speech: 'रिपोर्ट में क्या आया?', known: words(`${FINE}|kam|zyada|high|low|कम|ज़्यादा`) },
     { id: 'report.next', text: 'Doctor ne ab kya karne ko kaha hai?', speech: 'डॉक्टर ने अब क्या करने को कहा है?', known: words(`${FINE}|doctor ne|डॉक्टर ने`) },
   ] },
   { when: words(DOCTOR), ask: [
     { id: 'doctor.why', text: 'Doctor ke paas jaane ki wajah kya thi?', speech: 'डॉक्टर के पास जाने की वजह क्या थी?', known: words('wajah|bukhar|fever|dard|pain|kamzori|routine|check ?up|वजह|बुखार|दर्द|कमज़ोरी|चेकअप') },
-    { id: 'doctor.said', text: 'Doctor ne kya kaha?', speech: 'डॉक्टर ने क्या कहा?', known: words('doctor ne|doc ne|डॉक्टर ने|doctor said') },
+    { id: 'doctor.said', text: 'Doctor ne kya kaha?', speech: 'डॉक्टर ने क्या कहा?', known: words('doctor ne|doc ne|डॉक्टर ने|doctor said|(?:ka|ko|का|को) (?:bola|kaha|बोला|कहा)') },
     { id: 'doctor.medicine', text: 'Koi dawai di hai?', speech: 'कोई दवाई दी है?', known: words('dawai|dawa|medicine|tablet|दवाई|दवा') },
   ] },
   { when: UNWELL, ask: [
@@ -81,6 +90,8 @@ export const SAMPLE_ANSWERS: Record<string, string> = {
   'unwell.what': 'Thoda bukhar aur sar dard hai',
   'unwell.since': 'Kal raat se',
   'unwell.doctor': 'Haan dikhaya, dawai di hai, bas',
+  'operation.what': 'Hernia ka chhota operation hai',
+  'operation.when': 'Do hafte mein karwana hai, bas',
   sleep: 'Neend achhi aayi, sab theek hai',
   track: 'Chhat ka plaster chal raha hai',
   'build.when': 'Do hafte mein, das din tak ho jayega',

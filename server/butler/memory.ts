@@ -13,6 +13,8 @@ export type Memory = {
   day: Day;
   due: { day: Day; what: string; question?: { id: string; text: string; speech?: string } } | null;
   reminded: boolean;
+  /** Something that still has to be done, and the day to bring it up next. Null for plain facts. */
+  todo: { done: boolean; next: Day } | null;
 };
 export type Doc = {
   /** Who "about" is to the owner, such as "Suresh, their father", so a question about "Papa" makes sense. */
