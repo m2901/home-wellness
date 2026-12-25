@@ -4,7 +4,8 @@ import { findDangers } from '../src/conversation/emergency-words.ts';
 import { factsFrom, type Analysis, type Brain, type Option } from './brain.ts';
 import { addDays, daysBetween, isDay, isRepeat, nextRepeat, nextYearly, REPEATS, showDay, type Day, type Repeat } from './dates.ts';
 import type { Doc, Hit, Memory } from './memory.ts';
-import { isTopic, OPERATION, SAMPLE_ANSWERS, TOPIC_WORDS, TOPICS, UNWELL, type Question } from './topics.ts';
+import { chosenPlace, placeIn, PLACES, type Place } from './places.ts';
+import { COUPLE_ANSWERS, isTopic, OPERATION, SAMPLE_ANSWERS, TOPIC_WORDS, TOPICS, UNWELL, type Question } from './topics.ts';
 import { draftTrack } from './tracks.ts';
 import { createVault, hasSecret, VaultProblem, type Entry } from './vault.ts';
 import { words } from './words.ts';
@@ -28,9 +29,9 @@ type Ref =
   | { type: 'ok'; key?: string }
   | { type: 'checkin'; to: string; health: boolean }
   | { type: 'contact'; to: string; topic: string; about: string; question?: Question }
-  | { type: 'reply'; conv: string; options?: Option[]; hospital?: boolean }
+  | { type: 'reply'; conv: string; options?: Option[]; place?: Place | null }
   /** Read from a link or file, and waiting for a yes before anyone else sees it. */
-  | { type: 'share'; title: string; options: Option[]; points: string[]; hospital: boolean }
+  | { type: 'share'; title: string; options: Option[]; points: string[]; place: Place | null }
   | { type: 'topics'; to: string }
   | { type: 'todo'; memory: string; to: string }
   | { type: 'callnote'; to: string; topic: string };
@@ -95,13 +96,12 @@ export const DEMO_CODE = '123456';
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const short = (s: unknown, max: number) => (typeof s === 'string' ? s.trim().slice(0, max) : '');
 
-const HOSPITAL = words('hospitals?|clinics?|nursing homes?|अस्पताल|हॉस्पिटल');
 const ORDINALS = ['1|pehl[aei]|pahl[aei]|first|पहल[ाेी]', '2|d[ou]+sr[aei]|second|दूसर[ाेी]', '3|t[ie]+sr[aei]|third|तीसर[ाेी]'].map(words);
 
 export type Source = { url?: string; file?: { id: string; name: string } };
 export type World = ReturnType<typeof createWorld>;
 
-export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besides Madhav is in this demo. Everyone, if left out. */ family?: string[]; read?: (source: Source) => Promise<Page> }) {
+export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besides Madhav is in this demo. Everyone, if left out. */ family?: string[]; /** The couple's anniversary in the filled-in family. */ anniversary?: Day; read?: (source: Source) => Promise<Page> }) {
   const cast = PEOPLE.filter(([id]) => id === 'madhav' || !opts.family || opts.family.includes(id));
   let today = opts.today;
   const people = new Map<string, Person>(cast.map(([id, name, phone]) => [id, {
@@ -119,7 +119,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
   const detailsDone = new Set<string>();
   const thinking = new Map<string, number>();
   const story = new Set<string>();
-  let focus = { person: 'suresh', seq: 0 };
+  let focus = { person: cast[1][0], seq: 0 };
 
   const person = (id: unknown): Person => {
     const p = typeof id === 'string' ? people.get(id) : undefined;
@@ -138,6 +138,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
     const single = ['Father', 'Mother', 'Wife', 'Husband'].includes(r.type) && !several;
     return `your ${r.type.toLowerCase()}${single ? '' : ` ${first(other)}`}`;
   }
+  const married = (a: string, b: string) => ['Wife', 'Husband'].includes(relation(a, b)?.type ?? '');
   const connected = (a: string) => [...new Set(homes.filter((h) => h.members.some((m) => m.id === a && m.status === 'accepted'))
     .flatMap((h) => h.members.filter((m) => m.status === 'accepted' && m.id !== a).map((m) => m.id)))];
   const vault = createVault({ today: () => today, name: first, connected });
@@ -181,7 +182,14 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
         choices: [{ id: 'save', label: 'Save' }, { id: 'later', label: 'Skip' }], ref: { type: 'details' } });
       return true;
     }
-    const upcoming = events(who);
+    // A couple has one anniversary, not two.
+    const wedding = (e: { id: string; kind: string }) => e.kind === 'anniversary' && married(who, e.id);
+    const all = events(who);
+    const upcoming = all.filter((e) => !(e.id === who && e.kind === 'anniversary' && all.some((x) => wedding(x) && x.day === e.day)));
+    const nth = (e: { id: string; day: Day }) => {
+      const n = Number(e.day.slice(0, 4)) - Number(person(e.id).anniversary!.slice(0, 4));
+      return n > 0 ? `${n}${[11, 12, 13].includes(n % 100) ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'} ` : '';
+    };
     for (const e of upcoming.filter((e) => e.day === today)) {
       if (!once(`${who}:${e.kind}:${e.id}:${today}`)) continue;
       const hi = e.kind === 'birthday' ? 'birthday' : 'shaadi ki saalgirah';
@@ -190,6 +198,12 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
         continue;
       }
       story.add('event');
+      if (wedding(e)) {
+        // No “wish for me” here: this one should come from them.
+        push(who, { kind: 'text', mood: 'happy', text: t(who, `Happy ${nth(e)}anniversary! ${cap(called(who, e.id))} would love to hear it in your own voice.`, `Shaadi ki saalgirah mubarak ho! ${first(e.id)} ko apni awaaz mein wish kijiye.`),
+          choices: contactChoices(who, e.id, null).sort((a, b) => Number(b.id === 'voice') - Number(a.id === 'voice')), ref: { type: 'contact', to: e.id, topic: 'wish', about: 'anniversary' } });
+        return true;
+      }
       offerContact(who, e.id, t(who, `Today, ${showDay(today)}, is ${called(who, e.id)}’s ${e.kind}! Call, send a voice note, or shall I wish for you?`, `Aaj, ${showDay(today)}, ${first(e.id)} ki ${hi} hai! Call karein, voice note bhejein, ya main wish kar doon?`), { topic: 'wish', about: e.kind }).mood = 'happy';
       return true;
     }
@@ -221,6 +235,16 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
     }
     for (const e of upcoming.filter((e) => e.id !== who && e.day > today && daysBetween(today, e.day) <= 3)) {
       if (!once(`${who}:soon:${e.kind}:${e.id}:${e.day}`)) continue;
+      if (wedding(e)) {
+        const when = daysBetween(today, e.day) === 1 ? t(who, `tomorrow, ${showDay(e.day)}`, `kal, ${showDay(e.day)} ko`) : t(who, `on ${showDay(e.day)}`, `${showDay(e.day)} ko`);
+        // Only one of the two is asked to plan it.
+        const plans = once(`plan:${[who, e.id].sort().join()}:${e.day}`);
+        const en = `Your ${nth(e)}wedding anniversary is ${when}.`, hi = `${when} aapki shaadi ki saalgirah hai.`;
+        if (!plans) { push(who, { kind: 'text', mood: 'happy', text: t(who, en, cap(hi)) }); continue; }
+        story.add('soon');
+        offerContact(who, e.id, t(who, `${en} Shall I ask ${called(who, e.id)} how to celebrate?`, `${cap(hi)} ${first(e.id)} se poochein kaise manayein?`), { topic: 'plan', about: 'your anniversary', question: { id: 'plan', text: 'Hamari saalgirah kaise manayein?', speech: 'हमारी सालगिरह कैसे मनाएँ?' } }).mood = 'happy';
+        return true;
+      }
       push(who, { kind: 'text', text: t(who, `${cap(called(who, e.id))}’s ${e.kind} is on ${showDay(e.day)}. I’ll remind you that day.`, `${showDay(e.day)} ko ${first(e.id)} ki ${e.kind === 'birthday' ? 'birthday' : 'saalgirah'} hai. Main us din yaad dila doongi.`) });
     }
     return false;
@@ -234,15 +258,17 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
     m.todo!.next = addDays(today, 1);
     story.add('todo');
     const self = m.about === who;
-    const place = /^Contact (.+)/.exec(m.en)?.[1];
-    const hospital = !place && HOSPITAL.test(`${m.en} ${m.source}`);
+    const place = chosenPlace(m.en);
+    const seek = place ? null : placeIn(m.en) ?? placeIn(m.source);
+    // The words of a long reply may name a place this task isn't about.
+    const search = seek && (placeIn(m.en) || openTodos(who).filter((x) => x.source === m.source).length === 1) ? PLACES[seek] : null;
     push(who, {
       kind: 'text', mood: m.topic === 'health' ? 'concern' : undefined,
       text: self ? t(who, `Still to do: ${m.en}.`, `Yeh karna baaki hai: ${m.hi}.`) : t(who, `Still to do for ${called(who, m.about)}: ${m.en}. How would you like to go ahead?`, `${first(m.about)} ke liye karna baaki hai: ${m.hi}. Aage kaise badhein?`),
-      ...(hospital ? { link: { label: t(who, 'Look for hospitals nearby', 'Aas-paas ke hospital dekhein'), url: 'https://www.google.com/maps/search/hospitals+near+me' } } : {}),
+      ...(search ? { link: { label: t(who, search.nearby[0], search.nearby[1]), url: `https://www.google.com/maps/search/${search.map}` } } : {}),
       ...(place ? { link: { label: t(who, 'Find it on the map', 'Map par dekhein'), url: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}` } } : {}),
       choices: [
-        ...(hospital && opts.read ? [{ id: 'attach', label: t(who, 'Add a link or file', 'Link ya file dein') }] : []),
+        ...(search && opts.read ? [{ id: 'attach', label: t(who, 'Add a link or file', 'Link ya file dein') }] : []),
         { id: 'done', label: t(who, 'It’s done', 'Ho gaya') },
         ...(self ? [] : contactChoices(who, m.about, null).slice(0, 3)),
         { id: 'later', label: t(who, 'Remind me tomorrow', 'Kal yaad dilana') },
@@ -312,7 +338,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
   function askTeller(c: Conversation, text: string, speech: string | undefined, voice: boolean) {
     const q = c.question!;
     push(c.teller, { kind: voice ? 'voice' : 'text', text, speech, choices: contactChoices(c.teller, c.asker, null), ref: { type: 'reply', conv: c.id },
-      sample: SAMPLE_ANSWERS[q.id] ?? SAMPLE_ANSWERS[c.topic] ?? 'Sab theek hai, bas itna hi' });
+      sample: (married(c.asker, c.teller) ? COUPLE_ANSWERS[q.id] : undefined) ?? SAMPLE_ANSWERS[q.id] ?? SAMPLE_ANSWERS[c.topic] ?? 'Sab theek hai, bas itna hi' });
   }
   function closeCards(c: Conversation) {
     c.open = false;
@@ -527,7 +553,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
     if (!text || text.length > 60 || words('nahi|nahin|not|no|नहीं').test(text)) return -1;
     const wordsOf = (o: Option): string[] => (o.name.toLowerCase().match(/[\p{L}\p{M}]{4,}/gu) ?? []);
     const hits = options.flatMap((o, i) => {
-      const own = wordsOf(o).filter((w) => !HOSPITAL.test(w) && !options.some((p) => p !== o && wordsOf(p).includes(w)));
+      const own = wordsOf(o).filter((w) => !placeIn(w) && !options.some((p) => p !== o && wordsOf(p).includes(w)));
       return ORDINALS[i].test(text) || (own.length && words(own.join('|')).test(text)) ? [i] : [];
     });
     return hits.length === 1 ? hits[0] : -1;
@@ -540,7 +566,8 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
     let label = 'Link';
     if (source.url) try { label = new URL(source.url).hostname.replace(/^www\./, ''); } catch { throw new Problem('That link doesn’t look right. Check it and try again.'); }
     push(who, { from: 'me', kind: 'text', text: short(note, 500), ...(source.url ? { link: { label, url: source.url } } : {}), file: source.file });
-    const todo = openTodos(who).find((m) => !/^Contact /.test(m.en) && HOSPITAL.test(`${m.en} ${m.source}`)) ?? openTodos(who)[0];
+    const searching = openTodos(who).filter((m) => !chosenPlace(m.en));
+    const todo = searching.find((m) => placeIn(m.en)) ?? searching.find((m) => placeIn(m.source)) ?? searching[0];
     let page: Page;
     let found;
     try {
@@ -558,18 +585,18 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
     // This answers the "still to do" card, so that one closes.
     for (const i of feeds.get(who)!) if (i.ref?.type === 'todo' && i.choices && !i.picked) i.picked = 'closed';
     const title = short(page.title || source.file?.name || label, 80);
-    const hospital = options.length > 0 && HOSPITAL.test(options.map((o) => o.name).join(' '));
+    const place = options.length ? placeIn(options.map((o) => o.name).join(' ')) ?? placeIn(`${note} ${todo?.en ?? ''} ${todo?.source ?? ''}`) : null;
     const about = mentioned(who, note) ?? (todo && todo.about !== who ? todo.about : null);
     const family = connected(who).sort((a, b) => Number(b === about) - Number(a === about)).slice(0, 4);
-    const what = hospital ? (options.length > 1 ? 'hospitals' : 'hospital') : options.length > 1 ? 'options' : 'option';
+    const what = place ? PLACES[place][options.length > 1 ? 'many' : 'one'] : options.length > 1 ? 'options' : 'option';
     push(who, {
       kind: 'text', options: options.length ? options : undefined, lines: options.length ? undefined : points, file: source.file, ...(source.url ? { link: { label, url: source.url } } : {}),
       text: options.length
         ? t(who, `${options.length > 1 ? `The first ${options.length} ${what}` : `One ${what}`} from “${title}”. ${options.length > 1 ? 'This is the page’s own order and may include ads, so please check them yourself. ' : ''}Should I send ${options.length > 1 ? 'these' : 'this'} to ${about ? called(who, about) : 'someone'}?`,
-          `“${title}” se ${options.length} ${hospital ? 'hospital' : 'option'} mile. Yeh page ka apna kram hai, isliye khud bhi dekh lein. ${about ? `${first(about)} ko` : 'Kisi ko'} bhej doon?`)
+          `“${title}” se ${options.length} ${place ?? 'option'} mile. Yeh page ka apna kram hai, isliye khud bhi dekh lein. ${about ? `${first(about)} ko` : 'Kisi ko'} bhej doon?`)
         : t(who, `Here is what “${title}” says. Should I send it to ${about ? called(who, about) : 'someone'}?`, `“${title}” mein yeh likha hai. ${about ? `${first(about)} ko` : 'Kisi ko'} bhej doon?`),
       choices: [...family.map((id) => ({ id: `share:${id}`, label: t(who, `Send to ${first(id)}`, `${first(id)} ko bhejein`) })), { id: 'later', label: t(who, 'Don’t send', 'Mat bhejiye') }],
-      ref: { type: 'share', title, options, points, hospital },
+      ref: { type: 'share', title, options, points, place },
     });
   }
 
@@ -581,39 +608,40 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
     const one = ref.options.length === 1;
     const text = !names.length ? t(to, `${first(who)} sent you this from “${ref.title}”.`, `${first(who)} ne “${ref.title}” se yeh bheja hai.`)
       : one ? t(to, `${first(who)} sent you this. Does it suit you?`, `${first(who)} ne yeh bheja hai. Theek lagta hai?`)
-        : t(to, `${first(who)} sent you ${names.length} ${ref.hospital ? 'hospitals' : 'options'}. Which one suits you?`, `${first(who)} ne ${names.length} ${ref.hospital ? 'hospital' : 'option'} bheje hain. Kaunsa theek lagta hai?`);
+        : t(to, `${first(who)} sent you ${names.length} ${ref.place ? PLACES[ref.place].many : 'options'}. Which one suits you?`, `${first(who)} ne ${names.length} ${ref.place ?? 'option'} bheje hain. Kaunsa theek lagta hai?`);
     const speech = !names.length ? `${first(who)} ने यह भेजा है। ${ref.points.join(' ')}`
-      : `${first(who)} ने ${names.length} ${ref.hospital ? 'हॉस्पिटल भेजे' : 'विकल्प भेजे'} हैं। ${names.map((n, i) => (one ? n : `${i + 1}: ${n}`)).join('। ')}। ${one ? 'ठीक लगता है?' : 'कौन सा ठीक लगता है?'}`;
+      : `${first(who)} ने ${names.length} ${ref.place ? PLACES[ref.place].hiSpeech : 'विकल्प'} भेजे हैं। ${names.map((n, i) => (one ? n : `${i + 1}: ${n}`)).join('। ')}। ${one ? 'ठीक लगता है?' : 'कौन सा ठीक लगता है?'}`;
     const question: Question = { id: 'choose', text: `${text} ${names.join('; ')}`.trim() };
-    const c: Conversation = { id: randomUUID(), day: today, asker: who, teller: to, topic: ref.hospital ? 'health' : 'free', about: ref.title, turns: [], asked: ['choose'], question, open: true, learned: [], told: [], plain: true };
+    const c: Conversation = { id: randomUUID(), day: today, asker: who, teller: to, topic: ref.place ? PLACES[ref.place].topic : 'free', about: ref.title, turns: [], asked: ['choose'], question, open: true, learned: [], told: [], plain: true };
     conversations.push(c);
     push(to, {
       kind: 'voice', text, speech, options: item.options, lines: item.lines, link: item.link, file: item.file,
       choices: [...ref.options.map((o, i) => ({ id: `pick:${i}`, label: o.name.length > 42 ? `${o.name.slice(0, 40)}…` : o.name })), ...contactChoices(to, who, null)],
-      ref: { type: 'reply', conv: c.id, options: ref.options, hospital: ref.hospital }, sample: names.length ? 'Pehla wala theek hai' : 'Theek hai, dekh liya',
+      ref: { type: 'reply', conv: c.id, options: ref.options, place: ref.place }, sample: names.length ? 'Pehla wala theek hai' : 'Theek hai, dekh liya',
     });
-    const facts = (names.length ? [`${ref.hospital ? 'Hospitals' : 'Options'} looked at: ${names.join('; ')}`] : ref.points).map((s) => ({ en: s, hi: s, topic: ref.hospital ? 'health' : 'note', due: null }));
+    const facts = (names.length ? [`${ref.place ? cap(PLACES[ref.place].many) : 'Options'} looked at: ${names.join('; ')}`] : ref.points).map((s) => ({ en: s, hi: s, topic: ref.place ? PLACES[ref.place].topic : 'note', due: null }));
     remember(who, to, facts, ref.title);
     remember(to, to, facts, ref.title);
     story.add('shared');
     push(who, { kind: 'text', text: t(who, `Sent to ${called(who, to)}.`, `${first(to)} ko bhej diya.`) });
     lookAt(to);
-    advance(who);
+    // Their choice comes next, so nothing else is raised until then.
+    if (!names.length) advance(who);
   }
 
   /** "This one." */
-  function choose(c: Conversation, option: Option, hospital: boolean, text: string, audio?: string) {
+  function choose(c: Conversation, option: Option, place: Place | null, text: string, audio?: string) {
     closeCards(c);
     const { asker, teller } = c;
     const said = text || option.name;
     push(teller, { from: 'me', kind: audio ? 'voice' : 'text', text: said, audio });
     push(asker, { from: teller, mood: 'happy', kind: audio ? 'voice' : 'text', text: said, audio });
     const source = `${first(teller)} chose it from “${c.about}”`;
-    const chose = { en: `Chose ${option.name}`, hi: `${option.name} chuna`, topic: hospital ? 'health' : 'note', due: null };
-    if (hospital) {
+    const chose = { en: `Chose ${option.name}`, hi: `${option.name} chuna`, topic: place ? PLACES[place].topic : 'note', due: null };
+    if (place) {
       // The search is over. Now someone has to get in touch.
-      for (const who of [asker, teller]) for (const m of openTodos(who)) if (m.about === teller && !/^Contact /.test(m.en) && HOSPITAL.test(`${m.en} ${m.source}`)) m.todo!.done = true;
-      remember(asker, teller, [{ ...chose, en: `Contact ${option.name}`, hi: `${option.name} se baat karna`, todo: true }], source);
+      for (const who of [asker, teller]) for (const m of openTodos(who)) if ((m.about === teller || m.about === asker) && !chosenPlace(m.en) && (placeIn(m.en) ?? placeIn(m.source)) === place) m.todo!.done = true;
+      remember(asker, teller, [{ ...chose, ...PLACES[place].next(option.name), todo: true }], source);
     } else remember(asker, teller, [chose], source);
     remember(teller, teller, [chose], source);
     story.add('chosen');
@@ -703,7 +731,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
           closeCards(c);
           return void startCall(who, c.asker, c.topic);
         }
-        if (choice.startsWith('pick:')) return choose(c, ref.options![Number(choice.slice(5))], !!ref.hospital, text, audio);
+        if (choice.startsWith('pick:')) return choose(c, ref.options![Number(choice.slice(5))], ref.place ?? null, text, audio);
         push(who, { from: 'me', kind: choice === 'voice' ? 'voice' : 'text', text, audio });
         return answered(c, text, audio, choice === 'voice');
       }
@@ -786,6 +814,9 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
     const r = relation(who, p.id);
     if (r) Object.assign(r, { type, category: kind.category });
     else relations.push({ owner: who, other: p.id, type: type as string, category: kind.category });
+    // A wife's husband is known too, so her helper can say “your husband”.
+    const back = ({ Wife: 'Husband', Husband: 'Wife' } as Record<string, string>)[type as string];
+    if (back && !relation(p.id, who)) relations.push({ owner: p.id, other: who, type: back, category: 'Family' });
     p.gender ||= kind.gender;
     story.add('invite');
     lookAt(p.id);
@@ -827,7 +858,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
       ...tracks.filter((s) => s.owner === who && s.next).map((s) => ({ id: s.id, kind: 'track' as const, date: s.next!, text: s.who ? `Ask ${first(s.who)} about ${s.name}` : cap(s.name), repeat: REPEATS[s.repeat] as string })),
       ...memories.filter((m) => m.owner === who && m.due && !m.reminded).map((m) => ({ id: m.id, kind: 'note' as const, date: m.due!.day, text: `${m.about === who ? '' : `${first(m.about)}: `}${m.due!.what}`, repeat: 'once' })),
       ...openTodos(who).filter((m) => !m.due).map((m) => ({ id: m.id, kind: 'todo' as const, date: m.todo!.next, text: `${m.about === who ? '' : `${first(m.about)}: `}${t(who, m.en, m.hi)}`, repeat: 'to do' })),
-      ...events(who).filter((e) => e.id !== who).map((e) => ({ id: `${e.kind}:${e.id}`, kind: 'family' as const, date: e.day, text: `${first(e.id)}’s ${e.kind}`, repeat: 'every year' })),
+      ...events(who).filter((e) => e.id !== who).map((e) => ({ id: `${e.kind}:${e.id}`, kind: 'family' as const, date: e.day, text: e.kind === 'anniversary' && married(who, e.id) ? 'Your wedding anniversary' : `${first(e.id)}’s ${e.kind}`, repeat: 'every year' })),
     ].sort((a, b) => a.date.localeCompare(b.date));
   }
 
@@ -881,7 +912,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
       login('9800000001', DEMO_CODE, 'Madhav');
       const home = createHome('madhav', 'Sharmas');
       const family: [string, string, string, string][] = [
-        ['suresh', 'Father', '1958-03-14', '1985-02-10'], ['seema', 'Mother', '1962-08-02', '1985-02-10'], ['priya', 'Wife', '1994-11-20', '2020-12-12'],
+        ['suresh', 'Father', '1958-03-14', '1985-02-10'], ['seema', 'Mother', '1962-08-02', '1985-02-10'], ['priya', 'Wife', '1994-11-20', opts.anniversary ?? '2020-12-12'],
         ['anil', 'Uncle', `1965${today.slice(4)}`, '1992-05-05'], ['meena', 'Aunty', '1968-07-09', '1992-05-05'],
       ];
       for (const [id, type, birthday, anniversary] of family.filter(([id]) => people.has(id))) {
@@ -891,11 +922,11 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
         homes[0].members.find((m) => m.id === id)!.status = 'accepted';
         push(id, { kind: 'text', text: `Sharmas mein aapka swagat hai. Main ${HELPER} hoon.` });
       }
-      Object.assign(person('madhav'), { birthday: '1993-04-18', anniversary: '2020-12-12' });
+      Object.assign(person('madhav'), { birthday: '1993-04-18', anniversary: opts.anniversary ?? '2020-12-12' });
       detailsDone.add('madhav');
       for (const s of ['accept', 'details']) story.add(s);
       for (const id of people.keys()) advance(id);
-      lookAt('suresh');
+      lookAt(cast[1][0]);
     },
     ownsAudio: (who: string, audio: string) => feeds.get(who)?.some((i) => i.audio === audio) ?? false,
     // The Legacy Vault. Everyone has their own.
@@ -928,6 +959,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
     usesFile: (file: string) => vault.usesFile(file) || [...feeds.values()].some((feed) => feed.some((i) => i.file?.id === file)),
     ownsFile: (who: string, file: string) => feeds.get(who)?.some((i) => i.file?.id === file) ?? false,
     item: (who: string, id: string) => feeds.get(who)?.find((i) => i.id === id),
+    knows: (id: string) => people.has(id),
     overview: () => ({ today, helper: HELPER, focus, story: [...story], people: cast.map(([id]) => ({ id, name: first(id), relation: relation('madhav', id)?.type ?? null, count: feeds.get(id)!.length })) }),
     view(who: string) {
       const me = person(who);

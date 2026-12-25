@@ -472,12 +472,20 @@ function Phone({ v, two, state, ask }) {
   </div>`;
 }
 
-const STORY = [
+const STORY = {
+1: [
   ['login', 'Madhav logs in'], ['invite', 'Adds Papa and Mummy', 'In the Family tab. Or press Skip setup.'], ['accept', 'They accept', 'Pick each person above the right phone.'],
   ['checkin', 'Aarohi offers to ask about Papa’s day'], ['reply', 'Papa answers', 'Try: doctor ne operation ka bola hai, hospital dekhna padega.'], ['summary', 'The main points are saved as notes'],
   ['todo', 'Aarohi brings up what still has to be done'], ['read', 'Madhav adds a link or a screenshot of hospitals', 'With the paperclip on his phone.'],
   ['shared', 'He approves, and Papa gets the top 3'], ['chosen', 'Papa picks one'], ['nextDay', 'Next day', 'Press the button at the top.'],
-];
+],
+2: [
+  ['login', 'Madhav logs in'], ['invite', 'Adds Priya', 'In the Family tab. Or press Skip setup.'], ['accept', 'She accepts', 'On the right phone.'],
+  ['soon', 'Aarohi remembers their anniversary is tomorrow', 'If you set it up yourself, each adds the date.'], ['reply', 'Priya says how she’d like to celebrate', 'Try: Bahar dinner karte hain, koi achha restaurant dekhna padega.'],
+  ['todo', 'Aarohi tells Madhav what to do'], ['read', 'Madhav adds a restaurant link', 'Try zomato.com/ncr/dine-out, or a screenshot.'], ['shared', 'He approves, and Priya gets the top 3'], ['chosen', 'She picks one'],
+  ['checkin', 'Madhav asks about her day', 'Close his cards, or press What’s next. Priya can say: Office mein bahut kaam tha, thak gayi hoon.'], ['nextDay', 'Next day', 'Press the button at the top.'], ['event', 'Aarohi reminds him to wish her himself'],
+],
+};
 
 const VAULT_STORY = [
   ['vaultAdd', 'Papa adds something important', 'In the Vault tab on his phone. There’s a sample policy to try.'], ['vaultNote', 'Adds an instruction', 'Try: Contact my CA for tax matters.'],
@@ -490,7 +498,7 @@ function Steps({ title, steps, done }) {
 
 function App() {
   const [state, setState] = useState(null);
-  const [other, setOther] = useState('suresh');
+  const [other, setOther] = useState('');
   const [seen, setSeen] = useState({});
   const [toast, setToast] = useState('');
   const seq = useRef(0);
@@ -498,10 +506,15 @@ function App() {
   const shown = useRef(other);
   shown.current = other;
   const latest = useRef(0);
+  const demo = useRef(null);
   const load = async () => {
     const n = ++latest.current;
     const next = await (await fetch(`/api/state?for=madhav,${shown.current}`)).json();
     if (n !== latest.current) return;
+    if (next.demo !== demo.current || !next.views[shown.current]) {
+      demo.current = next.demo; seq.current = next.focus.seq; world.current++; setSeen({});
+      if (next.focus.person !== shown.current) return setOther(next.focus.person);
+    }
     // Follow the story: show the phone that something was just sent to.
     if (next.focus.seq < seq.current) { seq.current = 0; world.current++; setSeen({}); }
     if (next.focus.seq > seq.current) {
@@ -518,18 +531,19 @@ function App() {
   }, []);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 5000); return () => clearTimeout(t); }, [toast]);
   const ask = (promise) => promise.then(() => true, (e) => { setToast(e.message); return false; });
-  if (!state) return html`<p style="padding:24px">Loading…</p>`;
+  if (!state?.views[other]) return html`<p style="padding:24px">Loading…</p>`;
   const right = state.views[other];
   const people = state.people.filter((p) => p.id !== 'madhav');
   const count = Object.fromEntries(people.map((p) => [p.id, p.count]));
   if (seen[other] !== count[other]) setSeen({ ...seen, [other]: count[other] });
   return html`
-    <header class="top"><div class="title"><h1>${state.title}</h1></div><b>${day(state.today, { weekday: 'long', day: 'numeric', month: 'long' })}</b>
+    <header class="top"><div class="title"><h1>${state.demos[state.demo]}</h1></div>
+      <div class="people" role="group" aria-label="Demo">${Object.entries(state.demos).map(([id, title]) => html`<button aria-pressed=${id === state.demo} title=${title} onClick=${() => { if (id !== state.demo) { stop(); ask(post('demo', { demo: id })); } }}>Demo ${id}</button>`)}</div><b>${day(state.today, { weekday: 'long', day: 'numeric', month: 'long' })}</b>
       ${!state.story.includes('home') && html`<button onClick=${() => ask(post('fillIn'))}>Skip setup</button>`}
       <button class="main" onClick=${() => { stop(); ask(post('nextDay')); }}>Next day</button><button onClick=${() => { stop(); world.current++; setSeen({}); ask(post('reset')); }}>Start over</button></header>
     <main class="stage">
       <section><div class="caption"><h2>Madhav’s phone</h2></div><${Phone} key=${`m${world.current}`} v=${state.views.madhav} state=${state} ask=${ask}/></section>
-      <aside class="guide"><${Steps} title="The story" steps=${STORY} done=${state.story}/><${Steps} title="Legacy Vault" steps=${VAULT_STORY} done=${state.story}/>
+      <aside class="guide"><${Steps} title="The story" steps=${STORY[state.demo]} done=${state.story}/>${state.demo === '1' && html`<${Steps} title="Legacy Vault" steps=${VAULT_STORY} done=${state.story}/>`}
         <div class="services"><h3>Powered by Sarvam</h3>
           <label><input type="checkbox" checked=${state.use.mind} disabled=${!state.available} onChange=${(e) => ask(post('use', { mind: e.target.checked }))}/><span>Understanding<br/><small>Sarvam 105B, Vision, Prism and embeddings. ${state.calls.mind} requests${state.calls.failed ? `, ${state.calls.failed} failed` : ''}</small></span></label>
           <label><input type="checkbox" checked=${state.use.voice} disabled=${!state.available} onChange=${(e) => ask(post('use', { voice: e.target.checked }))}/><span>Voice<br/><small>Saaras listens, Bulbul speaks. ${state.calls.voice} requests</small></span></label>

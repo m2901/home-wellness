@@ -501,3 +501,46 @@ test('vault: a model can’t invent details, and the overview says only what was
   w.vaultSave('suresh', d, null);
   assert.equal(w.view('suresh').vault.overview, '1 record.\nWhat there is: Life insurance policy (LIC).\nPlace not noted yet: Life insurance policy (LIC).\nWhom to contact: Life insurance policy (LIC): Gupta, Rohini branch.');
 });
+
+test('demo 2: one anniversary, planned together, wished in person', async () => {
+  const MENU = '<title>Dine out</title><p>Open Now</p><p>Promoted</p><p>Paid Place</p><p>4.9</p><p>Punjab Grill</p><p>4.4</p><p>Cafe Lota</p><p>4.5</p><p>Big Chill</p><p>4.3</p><p>₹2,000 for two</p>';
+  const w = createWorld({ today: TODAY, brain: () => simpleBrain, family: ['priya'], anniversary: '2020-12-26', read: async () => pageText(MENU) });
+  w.fillIn();
+  assert.deepEqual(w.overview().people.map((p) => p.id), ['madhav', 'priya']);
+  assert.match(card(w, 'madhav')!.text, /Your 6th wedding anniversary is tomorrow, 26 December\. Shall I ask your wife/);
+  assert.match(texts(w, 'priya'), /Kal, 26 December ko aapki shaadi ki saalgirah hai/);
+  assert.equal(w.view('madhav').upcoming.filter((u) => /anniversary/i.test(u.text)).length, 1);
+  await pick(w, 'madhav', 'butler');
+  await w.chat('priya', card(w, 'priya')!.sample!);
+  assert.match(card(w, 'priya')!.text, /Kis tarah ka khana/);
+  await w.chat('priya', card(w, 'priya')!.sample!);
+  const todo = card(w, 'madhav')!;
+  assert.match(todo.text, /Still to do for your wife: .*restaurant/);
+  assert.match(todo.link!.url, /restaurants/);
+  await w.chat('madhav', 'https://example.com/list');
+  assert.deepEqual(card(w, 'madhav')!.options!.map((o) => o.name), ['Punjab Grill', 'Cafe Lota', 'Big Chill'], 'paid ones are left out');
+  await pick(w, 'madhav', 'share:priya');
+  assert.equal(card(w, 'madhav'), undefined, 'waits for her choice');
+  assert.match(card(w, 'priya')!.text, /3 restaurant bheje hain/);
+  await w.chat('priya', 'Cafe Lota chalte hain');
+  assert.match(card(w, 'madhav')!.text, /Still to do for your wife: Book a table at Cafe Lota/);
+  await pick(w, 'madhav', 'later');
+  assert.match(card(w, 'madhav')!.text, /talk to your wife and ask about her day/);
+  await pick(w, 'madhav', 'yes');
+  await w.chat('priya', card(w, 'priya')!.sample!);
+  assert.match(card(w, 'priya')!.text, /kis kaam mein madad/);
+  await w.chat('priya', card(w, 'priya')!.sample!);
+  assert.match(card(w, 'madhav')!.text, /Doodh aur sabzi lani hai/);
+  assert.equal(card(w, 'madhav')!.link, undefined, 'milk isn’t a restaurant');
+  w.nextDay();
+  const wish = card(w, 'madhav')!;
+  assert.match(wish.text, /Happy 6th anniversary! Your wife/);
+  assert.deepEqual(wish.choices!.map((c) => c.id), ['voice', 'call', 'message', 'later']);
+  assert.match(card(w, 'priya')!.text, /Madhav ko apni awaaz mein/);
+});
+
+test('lists: when paid listings are all there is, they are marked', async () => {
+  const page = pageText('<p>Promoted</p><p>Paid Place</p><p>4.9</p><p>Punjab Grill</p><p>4.4</p>');
+  const { options } = await simpleBrain.digest({ page, want: 'a good restaurant' });
+  assert.deepEqual(options, [{ name: 'Paid Place', detail: 'Paid listing, 4.9' }, { name: 'Punjab Grill', detail: '4.4' }]);
+});

@@ -13,7 +13,7 @@ import { createSarvamDocs, DOC_TYPES } from '../src/llm/sarvam-docs.ts';
 import { createSarvamStt, createSarvamTts } from '../src/voice/sarvam.ts';
 import type { Audio } from '../src/voice/voice.ts';
 import { sarvamBrain, simpleBrain } from './brain.ts';
-import { REPEATS } from './dates.ts';
+import { addDays, REPEATS } from './dates.ts';
 import { CannotRead, pageText, readPage, type Page } from './fetch-page.ts';
 import { FIELDS, GROUPS, LABELS, VaultProblem } from './vault.ts';
 import { createWorld, Problem, RELATIONS, type Source } from './world.ts';
@@ -23,9 +23,13 @@ const PORT = Number(process.env.BUTLER_PORT ?? 4300);
 const HOSTS = [`localhost:${PORT}`, `127.0.0.1:${PORT}`];
 const MAX_AUDIO = 5 * 1024 * 1024;
 const MAX_FILE = 10 * 1024 * 1024;
-/** Demo 1: Madhav with his father and mother. Demos 2 (wife) and 3 (friends and relatives) come later. */
-const DEMO = { title: 'Demo 1: Papa and Mummy', family: ['suresh', 'seema'], relations: ['Father', 'Mother'] };
-const relations = Object.fromEntries(Object.entries(RELATIONS).filter(([name]) => DEMO.relations.includes(name)));
+/** Demo 3 (friends and relatives) comes later. */
+const DEMOS: Record<string, { title: string; family: string[]; relations: string[]; /** Anniversary tomorrow, so there is something to plan. */ anniversary?: true }> = {
+  1: { title: 'Papa and Mummy', family: ['suresh', 'seema'], relations: ['Father', 'Mother'] },
+  2: { title: 'Husband and wife', family: ['priya'], relations: ['Wife'], anniversary: true },
+};
+let demo = '1';
+const relations = () => Object.fromEntries(Object.entries(RELATIONS).filter(([name]) => DEMOS[demo].relations.includes(name)));
 
 const on = !!SARVAM_API_KEY && !BUTLER_FREE;
 const use = { mind: on, voice: on };
@@ -80,7 +84,7 @@ async function read(source: Source): Promise<Page> {
 }
 
 const localToday = () => new Date().toLocaleDateString('en-CA');
-const newWorld = () => createWorld({ family: DEMO.family, read, today: localToday(), brain: () => (use.mind && smart ? smart : simpleBrain) });
+const newWorld = () => createWorld({ family: DEMOS[demo].family, anniversary: DEMOS[demo].anniversary && `2020-${addDays(localToday(), 1).slice(5)}`, read, today: localToday(), brain: () => (use.mind && smart ? smart : simpleBrain) });
 let world = newWorld();
 const recordings = new Map<string, Audio>();
 /** Kept across "Start over", so the same sentence is never paid for twice. */
@@ -105,8 +109,8 @@ app.onError((err, c) => {
 });
 
 app.get('/api/state', (c) => c.json({
-  ...world.overview(), views: Object.fromEntries((c.req.query('for') ?? '').split(',').filter(Boolean).map((id) => [id, world.view(id)])),
-  vaultGroups: GROUPS, vaultLabels: LABELS, relations, title: DEMO.title, fileTypes: Object.keys(DOC_TYPES).concat('txt').map((t) => `.${t}`).join(','), repeats: REPEATS, use, calls, available: !!smart,
+  ...world.overview(), views: Object.fromEntries((c.req.query('for') ?? '').split(',').filter(world.knows).map((id) => [id, world.view(id)])),
+  vaultGroups: GROUPS, vaultLabels: LABELS, relations: relations(), demo, demos: Object.fromEntries(Object.entries(DEMOS).map(([id, d]) => [id, d.title])), fileTypes: Object.keys(DOC_TYPES).concat('txt').map((t) => `.${t}`).join(','), repeats: REPEATS, use, calls, available: !!smart,
 }));
 app.get('/api/changes', () => {
   let tell: () => void;
@@ -126,7 +130,7 @@ const actions: Record<string, (who: string, b: Body) => unknown> = {
   login: (_, b) => world.login(b.phone, b.code, b.name),
   createHome: (who, b) => world.createHome(who, b.name),
   invite: (who, b) => {
-    if (!Object.hasOwn(relations, String(b.type))) throw new Problem('Choose how you’re related.');
+    if (!Object.hasOwn(relations(), String(b.type))) throw new Problem('Choose how you’re related.');
     return world.invite(who, b.home, b.to, b.type);
   },
   respond: (who, b) => world.respond(who, b.home, b.accept),
@@ -163,6 +167,11 @@ const actions: Record<string, (who: string, b: Body) => unknown> = {
   next: (who) => world.whatsNext(who),
   nextDay: () => world.nextDay(),
   fillIn: () => world.fillIn(),
+  demo: (_, b) => {
+    if (!Object.hasOwn(DEMOS, String(b.demo))) throw new Problem('That demo isn’t ready yet.');
+    demo = String(b.demo);
+    actions.reset('', {});
+  },
   reset: () => { world = newWorld(); recordings.clear(); files.clear(); },
   use: (_, b) => {
     if (typeof b.mind === 'boolean') use.mind = b.mind && !!smart;

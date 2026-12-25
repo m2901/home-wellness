@@ -3,6 +3,7 @@ import type { Llm } from '../src/llm/llm.ts';
 import type { Page } from './fetch-page.ts';
 import { dueDay, isDay, isFuture, PAST, showDay, type Day } from './dates.ts';
 import type { Embed, YesNo } from '../src/llm/sarvam.ts';
+import { placeIn } from './places.ts';
 import { retrieve, type Doc, type Hit } from './memory.ts';
 import { followUps, saysDone, TO_DO, TOPIC_WORDS, UNWELL, type Question } from './topics.ts';
 import { FIELDS, GROUPS, simpleDraft, type Draft } from './vault.ts';
@@ -80,7 +81,7 @@ export function factsFrom(text: string, topic: string, today: Day): Fact[] {
       facts.push({ en: `“${clause}” (${showDay(due)})`, hi: `“${clause}” (${showDay(due)})`, topic: topicOf(clause, topic), due: { day: due, what: `“${clause}”` } });
     } else if (UNWELL.test(clause) && words('tabiyat|tabiyet|tbiyat|tabyat|feeling|तबीयत|तबियत|not well|unwell').test(clause)) {
       facts.push({ en: 'Not feeling well', hi: 'Tabiyat theek nahi', topic: 'health', due: null });
-    } else if (saysDone(clause) || (clause.split(/\s+/).length <= 5 && FINE.test(clause))) {
+    } else if (saysDone(clause) || (clause.split(/\s+/).length <= 5 && FINE.test(clause) && !TO_DO.test(clause))) {
       if (FINE.test(clause)) facts.push({ en: 'Says all is well', hi: 'Sab theek hai', topic, due: null });
     } else if (clause.split(/\s+/).length >= 3) {
       facts.push({ en: `“${clause}”`, hi: `“${clause}”`, topic: topicOf(clause, topic), due: null });
@@ -94,8 +95,27 @@ const PLACE = words('hospitals?|clinic|nursing home|medical (?:centre|center)|�
 /** A line that is one hospital's name, not a heading like "Best Hospitals in Delhi". */
 const isPlace = (line: string) => PLACE.test(line) && line.split(' ').length <= 9 && line.split(' ').length >= 2 && !/[?!:]|\.$/.test(line)
   && !words('best|top|find|search|all|list|hospitals in|hospitals near|near me|view|book|compare|filter|our|for hospitals|treatments?|doctors?').test(line);
+const RATING = /^[0-5]\.\d(?: ?[(/★].*)?$|^\d(?:\.\d)? ?\(/;
+const AD = /^(?:promoted|sponsored|ad|advertisement)$/i;
+/** Restaurants rarely say "restaurant", but a rating follows their name. */
+const isListed = (want: string) => (placeIn(want) === 'restaurant'
+  ? (line: string, i: number, all: string[]) => RATING.test(all[i + 1] ?? '') && /\p{L}{3}/u.test(line) && line.split(' ').length <= 8
+  : isPlace);
 const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
 /** Only what the page really says gets through: names word for word, and no number that isn't there. */
+/** Which listings on a page are paid for, and the page without them if enough others are left. */
+function paid(text: string, want: string) {
+  const lines = text.split('\n').map((l) => l.trim());
+  const listed = isListed(want);
+  const at = placeIn(want) ? lines.flatMap((l, i) => (listed(l, i, lines) ? [i] : [])) : [];
+  const isAd = (i: number) => AD.test(lines[i - 1] ?? '') || / Featured$/.test(lines[i]);
+  const ads = at.filter(isAd);
+  const names = new Set(ads.map((i) => squash(lines[i].replace(/ Featured$/, ''))));
+  // Each listing runs until the next one starts.
+  const drop = at.length - ads.length >= 3 ? ads.map((i) => [i, at.find((j) => j > i) ?? i + 1]) : [];
+  return { text: lines.filter((_, i) => !drop.some(([from, to]) => i >= from && i < to)).join('\n'),
+    mark: (d: Digest): Digest => ({ ...d, options: d.options.map((o) => (names.has(squash(o.name)) ? { ...o, detail: ['Paid listing', o.detail].filter(Boolean).join(', ') } : o)) }) };
+}
 export function grounded(d: Digest, text: string): Digest {
   const all = ` ${squash(text)} `;
   const has = (s: string) => !!squash(s) && all.includes(` ${squash(s)} `);
@@ -124,10 +144,12 @@ export const simpleBrain: Brain = {
     return used.length ? { text: used.map((h) => h.text).join('\n'), used } : null;
   },
   async digest({ page, want }) {
-    const lines = page.text.split('\n').map((l) => l.trim());
-    const options = PLACE.test(want) ? lines.flatMap((l, i) => (isPlace(l) ? [{ name: l.replace(/ Featured$/, ''), detail: /^\d(?:\.\d)? ?\(/.test(lines[i + 1] ?? '') ? lines[i + 1] : '' }] : [])) : [];
+    const { text, mark } = paid(page.text, want);
+    const lines = text.split('\n');
+    const listed = isListed(want);
+    const options = placeIn(want) ? lines.flatMap((l, i) => (listed(l, i, lines) ? [{ name: l.replace(/ Featured$/, ''), detail: RATING.test(lines[i + 1] ?? '') ? lines[i + 1] : '' }] : [])) : [];
     const points = lines.filter((l) => l.split(' ').length >= 4).slice(0, 4);
-    return grounded({ options, points }, page.text);
+    return mark(grounded({ options, points }, page.text));
   },
   async organise({ text, title }) {
     return simpleDraft(text, title);
@@ -139,7 +161,7 @@ export const simpleBrain: Brain = {
 
 /** "They are not feeling well" and "Person has fever" become "Not feeling well" and "Fever". */
 const plain = (s: string) => {
-  const short = s.trim().replace(/^(?:the )?(?:person|user|speaker|they|he|she)\s+(?:(?:is|are|was|were|has|have|had)\s+)?/i, '');
+  const short = s.trim().replace(/^(?:the )?(?:person|user|speaker|they|he|she|i)\s+(?:(?:am|is|are|was|were|has|have|had)\s+)?/i, '');
   return short && short[0].toUpperCase() + short.slice(1);
 };
 /** A thing to do names an action. "An operation is needed" is news; "find a hospital" is a task. */
@@ -287,8 +309,9 @@ Example, on 2026-03-02, last_answer "Bazaar gaya tha, kal gas cylinder aayega": 
     },
     async digest({ page, want }) {
       // Listing pages start with long menus, so begin just before the first place named.
-      const lines = page.text.split('\n');
-      const start = PLACE.test(want) ? Math.max(0, lines.findIndex(isPlace) - 3) : 0;
+      const clean = paid(page.text, want);
+      const lines = clean.text.split('\n');
+      const start = placeIn(want) ? Math.max(0, lines.findIndex(isListed(want)) - 3) : 0;
       const text = lines.slice(start).join('\n').slice(0, 12_000);
       try {
         onCall();
@@ -302,7 +325,7 @@ points: only when options is []: up to 4 short sentences with what matters most,
 Reply with compact JSON on one line, always with every field, for example {"reading":"A list of plumbers.","options":[{"name":"Sharma Plumbing Works","detail":"4.5 rating, Rohini"}],"points":[]}`,
           user: JSON.stringify({ wanted: want, title: page.title, page: text }),
         }));
-        const found = grounded(reply, page.text);
+        const found = clean.mark(grounded(reply, page.text));
         if (found.options.length || found.points.length) return found;
       } catch (why) {
         onFail(why);

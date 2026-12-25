@@ -46,8 +46,14 @@ Put `SARVAM_API_KEY` in `server/.env` first. Sarvam does the understanding and t
 | Sarvam Vision | Reads photos, PDFs and Word files that someone adds |
 | Bulbul | The helper's voice |
 
-The demo is **Demo 1: Papa and Mummy**. Madhav can add a link or a file, such as a screenshot of nearby hospitals. Aarohi
-finds the first three on it, asks Madhav, and only then sends them to Papa, who picks one. The order is the page's own, not
+Pick a story at the top:
+
+- **Demo 1, Papa and Mummy**: a doctor's visit, finding a hospital, and the Legacy Vault.
+- **Demo 2, Husband and wife**: planning an anniversary dinner, and noticing when she has had a long day.
+
+Madhav can add a link or a file, such as a screenshot of nearby hospitals. Aarohi
+finds the first three on it, asks Madhav, and only then sends them to Papa or Priya, who picks one. Paid listings are skipped,
+or marked if there is nothing else. The order is the page's own, not
 a judgement of quality. Some sites (Google Maps lists, Practo, Justdial) can't be read from a link: add a screenshot. Files go
 to Sarvam, which can keep them for up to 8 days, so don't add real medical papers.
 

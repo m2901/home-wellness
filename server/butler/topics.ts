@@ -59,6 +59,12 @@ const SITUATIONS: { when: RegExp; ask: FollowUp[] }[] = [
     { id: 'build.when', text: 'Yeh kaam kab tak poora hoga?', speech: 'यह काम कब तक पूरा होगा?', known: words('tak|din mein|तक|दिन में') },
     { id: 'build.need', text: 'Kisi saamaan ya madad ki zaroorat hai?', speech: 'किसी सामान या मदद की ज़रूरत है?', known: words('chahiye|zaroorat|चाहिए|ज़रूरत') },
   ] },
+  { when: words('restaurant|bahar (?:khana|dinner|khaane|khane)|रेस्टोरेंट|बाहर (?:खाना|डिनर)'), ask: [
+    { id: 'plan.food', text: 'Kis tarah ka khana pasand rahega?', speech: 'किस तरह का खाना पसंद रहेगा?', known: words('italian|chinese|punjabi|south indian|north indian|mughlai|thai|veg|इटैलियन|चाइनीज़|पंजाबी|साउथ इंडियन') },
+  ] },
+  { when: words('thak|thaki|thaka|thakan|thakaan|tired|exhausted|bahut kaam|थक|थकी|थका|थकान|बहुत काम'), ask: [
+    { id: 'tired.help', text: 'Ghar ke kis kaam mein madad chahiye?', speech: 'घर के किस काम में मदद चाहिए?', known: words('madad|help|lana hai|lani hai|le aana|मदद|लाना है') },
+  ] },
   { when: words('nahi khaya|bhookh nahi|नहीं खाया|भूख नहीं'), ask: [
     { id: 'food.why', text: 'Khana kyun nahi hua? Tabiyat theek hai?', speech: 'खाना क्यों नहीं हुआ? तबीयत ठीक है?' },
   ] },
@@ -75,6 +81,15 @@ export function followUps(answers: string[], asked: string[]): Question[] {
     .flatMap((s) => s.ask).filter((q) => !asked.includes(q.id) && !q.known?.test(all))
     .map(({ known, ...q }) => q);
 }
+
+/** The same, for a husband or wife. */
+export const COUPLE_ANSWERS: Record<string, string> = {
+  day: 'Office mein bahut kaam tha, thak gayi hoon',
+  'tired.help': 'Doodh aur sabzi lani hai, bas',
+  plan: 'Bahar dinner karte hain, koi achha restaurant dekhna padega',
+  'plan.food': 'North Indian ya Italian, bas',
+  wish: 'Aapko bhi bahut bahut mubarak ho!',
+};
 
 /** Ready-made answers, so the demo can be tried without a microphone. */
 export const SAMPLE_ANSWERS: Record<string, string> = {
