@@ -322,7 +322,7 @@ test('the daily offer asks about the illness it mentions', async () => {
   assert.match(card(w, 'suresh')!.text, /Ab tabiyat kaisi hai/);
 });
 
-test('Bulbul can send the wish, and late replies still arrive', async () => {
+test('Aarohi can send the wish, and late replies still arrive', async () => {
   const w = filled();
   await pick(w, 'madhav', 'butler');
   const wish = card(w, 'anil')!;

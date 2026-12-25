@@ -87,7 +87,7 @@ const PEOPLE: [id: string, name: string, phone: string][] = [
 ];
 const FEELING: Question = { id: 'feeling', text: 'Ab tabiyat kaisi hai?', speech: 'अब तबीयत कैसी है?' };
 /** The helper's name, everywhere. */
-export const HELPER = 'Bulbul';
+export const HELPER = 'Aarohi';
 export const DEMO_CODE = '123456';
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);

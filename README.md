@@ -29,9 +29,9 @@ refuses to start with `NODE_ENV=production` until a real SMS provider is connect
 The app has two tabs. **Today** shows call suggestions, invitations, your chats and news about your people.
 **Homes** is where you add people.
 
-## Bulbul demo
+## Aarohi demo
 
-The product idea as a clickable web demo: two phones, each with its own animated helper, Bulbul. In `server/`, run
+The product idea as a clickable web demo: two phones, each with its own animated helper, Aarohi. In `server/`, run
 `npm run butler` and open http://localhost:4300. Press **Skip setup** to jump past onboarding, and **Next day** to see
 reminders. It runs only on this computer and forgets everything when stopped. Calls are pretend.
 
@@ -44,17 +44,17 @@ Put `SARVAM_API_KEY` in `server/.env` first. Sarvam does the understanding and t
 | Token Factory embeddings | Finds the right notes across Hindi, Hinglish and English |
 | Saaras | Turns voice notes into words |
 | Sarvam Vision | Reads photos, PDFs and Word files that someone adds |
-| Bulbul | The helper's voice, and where her name comes from |
+| Bulbul | The helper's voice |
 
-The demo is **Demo 1: Papa and Mummy**. Madhav can add a link or a file, such as a screenshot of nearby hospitals. Bulbul
+The demo is **Demo 1: Papa and Mummy**. Madhav can add a link or a file, such as a screenshot of nearby hospitals. Aarohi
 finds the first three on it, asks Madhav, and only then sends them to Papa, who picks one. The order is the page's own, not
 a judgement of quality. Some sites (Google Maps lists, Practo, Justdial) can't be read from a link: add a screenshot. Files go
 to Sarvam, which can keep them for up to 8 days, so don't add real medical papers.
 
 If Sarvam can't be reached, simple rules take over. `npm run butler:free` runs without Sarvam at no cost.
 
-- `butler/world.ts`: everything Bulbul does. The only part that sends anything to anyone.
-- `butler/memory.ts`: the search half of RAG for when Sarvam's embeddings are off (word and concept matching). Bulbul searches only its
+- `butler/world.ts`: everything Aarohi does. The only part that sends anything to anyone.
+- `butler/memory.ts`: the search half of RAG for when Sarvam's embeddings are off (word and concept matching). Aarohi searches only its
   owner's notes.
 - `butler/brain.ts`: the writing half of RAG, facts and follow-up questions, with Sarvam or free rules.
 - `src/llm/sarvam.ts` and `src/voice/sarvam.ts`: the calls to Sarvam.
