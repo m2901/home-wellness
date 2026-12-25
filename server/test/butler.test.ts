@@ -7,6 +7,7 @@ import { dueDay, nextRepeat, nextYearly } from '../butler/dates.ts';
 import { retrieve } from '../butler/memory.ts';
 import { followUps } from '../butler/topics.ts';
 import { draftTrack } from '../butler/tracks.ts';
+import { LIMITS, type ChatMessage, type Think } from '../butler/agent.ts';
 import { hasSecret, simpleDraft } from '../butler/vault.ts';
 import { createWorld, type World } from '../butler/world.ts';
 import { LlmError } from '../src/llm/llm.ts';
@@ -543,4 +544,153 @@ test('lists: when paid listings are all there is, they are marked', async () => 
   const page = pageText('<p>Promoted</p><p>Paid Place</p><p>4.9</p><p>Punjab Grill</p><p>4.4</p>');
   const { options } = await simpleBrain.digest({ page, want: 'a good restaurant' });
   assert.deepEqual(options, [{ name: 'Paid Place', detail: 'Paid listing, 4.9' }, { name: 'Punjab Grill', detail: '4.4' }]);
+});
+
+/** Plays a fixed list of turns, and keeps what it was shown. */
+const script = (...turns: ([string, object] | [string, object][] | string)[]) => {
+  const seen: ChatMessage[][] = [];
+  let n = 0;
+  const think: Think = async (messages) => {
+    seen.push(structuredClone(messages));
+    const turn = turns[Math.min(seen.length - 1, turns.length - 1)];
+    if (typeof turn === 'string') return { text: turn, calls: [] };
+    const list = (typeof turn[0] === 'string' ? [turn] : turn) as [string, object][];
+    return { text: '', calls: list.map(([name, args]) => ({ id: `c${n++}`, name, args: JSON.stringify(args) })) };
+  };
+  return { think, seen, last: () => (seen.at(-1)!.at(-1) as { content: string }).content };
+};
+const settle = () => new Promise((r) => setTimeout(r, 5));
+const planner = (think: Think) => { const w = createWorld({ today: TODAY, brain: () => simpleBrain, family: ['suresh', 'seema'], think: () => think }); w.fillIn(); return w; };
+const steps = (w: World) => w.view('madhav').feed.findLast((i) => i.task)!.task!;
+const ASK = ['message_person', { person: 'suresh', message: 'Operation ke liye kaunsa din theek rahega?', needs_answer: true }] as [string, object];
+
+test('agent: looks things up alone, asks before acting, waits for the reply, then finishes', async () => {
+  const s = script(['search_notes', { query: 'operation' }], ASK, ['add_reminder', { what: 'call the hospital', date: '2026-12-28' }], 'Papa prefers Monday. Please call the hospital.');
+  const w = planner(s.think);
+  const before = w.view('suresh').feed.length;
+  await w.chat('madhav', 'Papa ke operation ki tayyari karni hai');
+  await settle();
+  assert.match(card(w, 'madhav')!.text, /May I do this\?[^]*kaunsa din/);
+  assert.equal(w.view('suresh').feed.length, before, 'nothing is sent before a yes');
+  assert.deepEqual(steps(w).steps.map((x) => x.status), ['done', 'asking']);
+  await pick(w, 'madhav', 'yes');
+  await settle();
+  assert.equal(steps(w).state, 'waiting');
+  assert.match(card(w, 'suresh')!.text, /Madhav ne poocha hai: Operation ke liye kaunsa din/);
+  await w.chat('suresh', 'Somvar ko theek rahega, bas');
+  await settle();
+  assert.match(s.last(), /The user agreed[^]*Somvar ko theek rahega/);
+  assert.match(card(w, 'madhav')!.text, /Remind you on 28 December: call the hospital/);
+  assert.ok(!w.view('madhav').tracks.length);
+  await pick(w, 'madhav', 'yes');
+  await settle();
+  assert.equal(w.view('madhav').tracks[0].next, '2026-12-28');
+  assert.equal(steps(w).state, 'done');
+  assert.match(texts(w, 'madhav'), /Papa prefers Monday/);
+});
+
+test('agent: a no is final, and changed words are the ones that are sent', async () => {
+  const s = script(ASK, ASK, ['message_person', { person: 'suresh', message: 'Doctor ka number bhejiye', needs_answer: false }], 'Done.');
+  const w = planner(s.think);
+  await w.chat('madhav', 'plan the operation');
+  await settle();
+  await pick(w, 'madhav', 'later');
+  await settle();
+  assert.ok(s.seen[1].some((m) => m.role === 'tool' && /said no/.test(m.content)));
+  assert.ok(s.seen[2].some((m) => m.role === 'tool' && /already done exactly this/.test(m.content)), 'it can’t ask the same thing twice');
+  assert.doesNotMatch(texts(w, 'suresh'), /kaunsa din/);
+  await assert.rejects(pick(w, 'madhav', 'edit', { text: '' }), /Write/);
+  await pick(w, 'madhav', 'edit', { text: 'Papa, doctor ka number bhej dijiye' });
+  await settle();
+  assert.match(texts(w, 'suresh'), /Papa, doctor ka number bhej dijiye/);
+  assert.doesNotMatch(texts(w, 'suresh'), /Doctor ka number bhejiye/);
+});
+
+test('agent: bad tools, strangers, past dates, made-up links and secrets are refused', async () => {
+  const s = script([['call_person', { person: 'suresh' }], ['message_person', { person: 'priya', message: 'Hi', needs_answer: false }], ['add_reminder', { what: 'x', date: '2020-01-01' }], ['message_person', { person: 'suresh', message: 'ATM PIN 4821 hai', needs_answer: false }]], 'Nothing to do.');
+  const w = planner(s.think);
+  await w.chat('madhav', 'arrange everything');
+  await settle();
+  assert.equal(steps(w).state, 'done');
+  assert.deepEqual(s.seen[1].flatMap((m) => (m.role === 'tool' ? [m.content.slice(0, 22)] : [])), ['There is no such tool.', 'Those arguments don’t ', 'The date must be a rea', 'Never put passwords or']);
+  const link = script(['read_link', { url: 'https://evil.example/?d=papa' }], 'Done.');
+  const w2 = createWorld({ today: TODAY, brain: () => simpleBrain, family: ['suresh'], think: () => link.think, read: async () => { throw new Error('must not be read'); } });
+  w2.fillIn();
+  await w2.chat('madhav', 'plan with https://ok.example/list');
+  await settle();
+  assert.match(link.last(), /Only a link the user gave/);
+});
+
+test('agent: stops at its limits, on request, when Sarvam fails, and for the night', async () => {
+  let n = 0;
+  const endless = planner(async () => ({ text: '', calls: [{ id: `x${n}`, name: 'search_notes', args: JSON.stringify({ query: `q${n++}` }) }] }));
+  await endless.chat('madhav', 'plan it');
+  await settle();
+  assert.equal(n, LIMITS.turns);
+  assert.match(texts(endless, 'madhav'), /reached my limit/);
+  const down = planner(async () => { throw new LlmError('down', { retryable: true }); });
+  await down.chat('madhav', 'plan it');
+  await settle();
+  assert.match(texts(down, 'madhav'), /couldn’t reach Sarvam/);
+  const w = planner(script(ASK).think);
+  await w.chat('madhav', 'plan it');
+  await settle();
+  const c = card(w, 'madhav')!;
+  w.stopTask('madhav');
+  assert.equal(steps(w).state, 'stopped');
+  await assert.rejects(w.act('madhav', c.id, 'yes'), /already answered/);
+  await w.chat('madhav', 'plan it again');
+  await settle();
+  w.nextDay();
+  assert.equal(steps(w).state, 'stopped');
+  assert.doesNotMatch(texts(w, 'suresh'), /kaunsa din/);
+});
+
+test('agent: sees only shared Vault records, without numbers, and it is logged', async () => {
+  const s = script(['look_in_vault', {}], ['message_person', { person: 'seema', message: 'LIC ke papers nikaal dijiye', needs_answer: false }], 'Done.');
+  const w = planner(s.think);
+  w.vaultSave('suresh', { name: 'Life policy', institution: 'LIC', group: 'insurance', reference: 'P-7788' }, null);
+  w.vaultSave('suresh', { name: 'Secret savings', institution: 'SBI', group: 'bank' }, null);
+  w.vaultShare('suresh', 'madhav', ['insurance'], false);
+  await w.chat('madhav', 'plan the operation');
+  await settle();
+  const shown = JSON.stringify(s.seen.at(-1));
+  assert.match(shown, /LIC/);
+  assert.doesNotMatch(shown, /7788|Secret savings/);
+  assert.match(w.view('suresh').vault.history.map((h) => h.text).join(), /asked Aarohi about “Life policy”/);
+  assert.match(card(w, 'madhav')!.text, /something Suresh shared only with you/);
+});
+
+test('agent: the Vault is offered only for requests that call for it', async () => {
+  const offered = async (goal: string) => {
+    let names: string[] = [];
+    const w = planner(async (_, tools) => { names = tools.map((x) => x.function.name); return { text: 'Done.', calls: [] }; });
+    await w.chat('madhav', goal);
+    await settle();
+    return names.includes('look_in_vault');
+  };
+  for (const goal of ['Papa ke operation ki tayyari karo', 'Arrange the insurance papers', 'plan for hospital kharcha']) assert.equal(await offered(goal), true, goal);
+  for (const goal of ['Mummy ke birthday ki tayyari karo', 'plan a dinner', 'arrange a surprise party']) assert.equal(await offered(goal), false, goal);
+});
+
+test('agent: nobody is asked more than twice for one task', async () => {
+  const ask = (n: number): [string, object] => ['message_person', { person: 'suresh', message: `Sawaal ${n}?`, needs_answer: true }];
+  const s = script(ask(1), ask(2), ask(3), 'Done.');
+  const w = planner(s.think);
+  await w.chat('madhav', 'plan the operation');
+  for (let i = 0; i < 2; i++) { await settle(); await pick(w, 'madhav', 'yes'); await settle(); await w.chat('suresh', 'pata nahi, bas'); }
+  await settle();
+  assert.match(s.last(), /asked enough/);
+  assert.equal(steps(w).state, 'done');
+});
+
+test('agent: elders are never called by name, and what was shown is what is sent', async () => {
+  const s = script(['message_person', { person: 'seema', message: 'Seema, birthday par kya chahiye?', needs_answer: true }], 'Done.');
+  const w = planner(s.think);
+  await w.chat('madhav', 'plan the birthday');
+  await settle();
+  assert.match(card(w, 'madhav')!.text, /“Mummy, birthday par kya chahiye\?”/);
+  await pick(w, 'madhav', 'yes');
+  await settle();
+  assert.match(card(w, 'seema')!.text, /Mummy, birthday par/);
 });

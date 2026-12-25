@@ -8,7 +8,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { LlmError } from '../src/llm/llm.ts';
-import { createSarvamEmbed, createSarvamLlm, createSarvamYesNo } from '../src/llm/sarvam.ts';
+import { createSarvamEmbed, createSarvamLlm, createSarvamThink, createSarvamYesNo } from '../src/llm/sarvam.ts';
 import { createSarvamDocs, DOC_TYPES } from '../src/llm/sarvam-docs.ts';
 import { createSarvamStt, createSarvamTts } from '../src/voice/sarvam.ts';
 import type { Audio } from '../src/voice/voice.ts';
@@ -42,6 +42,7 @@ const smart = SARVAM_API_KEY ? sarvamBrain({
     console.error('Sarvam:', why instanceof LlmError ? why.message : (why as Error)?.name);
   },
 }) : null;
+const think = SARVAM_API_KEY ? createSarvamThink({ ...key, onCall: () => calls.mind++, onFail: (why) => { calls.failed++; console.error('Sarvam:', why instanceof LlmError ? why.message : (why as Error)?.name); } }) : null;
 const stt = SARVAM_API_KEY ? createSarvamStt({ apiKey: SARVAM_API_KEY }) : null;
 const tts = SARVAM_API_KEY ? createSarvamTts({ apiKey: SARVAM_API_KEY, speaker: SARVAM_SPEAKER }) : null;
 
@@ -84,7 +85,7 @@ async function read(source: Source): Promise<Page> {
 }
 
 const localToday = () => new Date().toLocaleDateString('en-CA');
-const newWorld = () => createWorld({ family: DEMOS[demo].family, anniversary: DEMOS[demo].anniversary && `2020-${addDays(localToday(), 1).slice(5)}`, read, today: localToday(), brain: () => (use.mind && smart ? smart : simpleBrain) });
+const newWorld = () => createWorld({ family: DEMOS[demo].family, anniversary: DEMOS[demo].anniversary && `2020-${addDays(localToday(), 1).slice(5)}`, read, think: () => (use.mind ? think : null), changed: () => changed(), today: localToday(), brain: () => (use.mind && smart ? smart : simpleBrain) });
 let world = newWorld();
 const recordings = new Map<string, Audio>();
 /** Kept across "Start over", so the same sentence is never paid for twice. */
@@ -165,6 +166,7 @@ const actions: Record<string, (who: string, b: Body) => unknown> = {
   forget: (who, b) => world.forget(who, b.id),
   lang: (who, b) => world.setLang(who, b.lang),
   next: (who) => world.whatsNext(who),
+  stopTask: (who) => world.stopTask(who),
   nextDay: () => world.nextDay(),
   fillIn: () => world.fillIn(),
   demo: (_, b) => {

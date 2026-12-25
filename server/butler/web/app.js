@@ -79,8 +79,8 @@ function Attach({ v, use, types, close }) {
 }
 
 /** Records a note, or takes typed words. Sends nothing until Send is pressed. */
-function Composer({ voice, sample, use, submit, cancel, listening, action = 'Send' }) {
-  const [text, setText] = useState('');
+function Composer({ voice, sample, use, submit, cancel, listening, action = 'Send', start = '' }) {
+  const [text, setText] = useState(start);
   const [state, setState] = useState('idle');
   const [take, setTake] = useState(null);
   const [error, setError] = useState('');
@@ -191,6 +191,9 @@ function Message({ item, v, use, ask, attach, talk, talking, listening }) {
       <button aria-label=${talking ? 'Stop' : 'Play voice note'} onClick=${() => talk(item)}>${talking ? html`<${Stop}/>` : html`<${Play}/>`}</button>
       <span class="wave">${WAVE.map((h) => html`<i style=${`height:${h}%`}></i>`)}</span></div>`}
     ${item.text}
+    ${item.task && html`<ul class="steps">${item.task.steps.map((s) => html`<li class=${s.status}><span aria-hidden="true">${{ done: '✓', no: '–', failed: '!', asking: '?', doing: '…' }[s.status]}</span><span>${s.label}${{ asking: html`<small>Waiting for your yes</small>`, no: html`<small>Not done</small>`, failed: html`<small>Didn’t work</small>` }[s.status]}</span></li>`)}</ul>
+      <small role="status">${{ working: 'Working…', asking: 'I need your answer below.', waiting: 'Waiting for a reply.', done: 'Finished.', stopped: 'Stopped.' }[item.task.state]}</small>
+      ${!['done', 'stopped'].includes(item.task.state) && html`<button class="plain" onClick=${() => ask(post('stopTask', { as: v.me.id }))}>Stop</button>`}`}
     ${item.options && html`<ol class="options">${item.options.map((o) => html`<li><b>${o.name}</b>${o.detail && html`<br/><small>${o.detail}</small>`}</li>`)}</ol>`}
     ${item.lines && html`<ul>${item.lines.map((l) => html`<li>${l}</li>`)}</ul>`}
     ${item.sources && html`<details><summary>Where I got this</summary>${item.sources.map((s) => html`<p>${s.text}<br/><small>${s.source}${s.day ? `, ${day(s.day)}` : ''}</small></p>`)}</details>`}
@@ -198,8 +201,8 @@ function Message({ item, v, use, ask, attach, talk, talking, listening }) {
     ${item.link && html`<p><a class="link" href=${item.link.url} target="_blank" rel="noreferrer">${item.link.label}</a></p>`}
     ${item.file && html`<p><a class="link" href=${`/api/file/${item.file.id}?as=${v.me.id}`}>${item.file.name}</a></p>`}
     ${open && item.kind !== 'details' && (writing
-      ? html`<${Composer} voice=${writing !== 'message'} key=${writing} sample=${item.sample} listening=${listening} use=${use} submit=${(x) => act(writing, x)} cancel=${() => setWriting(null)}/>`
-      : html`<div class="choices">${item.choices.map((c) => html`<button class=${c.id === 'later' && item.choices.length > 1 ? 'quiet' : ''} onClick=${() => (c.id === 'attach' ? attach() : ['voice', 'message', 'note'].includes(c.id) ? setWriting(c.id) : ask(act(c.id)))}>${c.label}</button>`)}</div>`)}
+      ? html`<${Composer} voice=${!['message', 'edit'].includes(writing)} start=${writing === 'edit' ? item.draft : ''} key=${writing} sample=${item.sample} listening=${listening} use=${use} submit=${(x) => act(writing, x)} cancel=${() => setWriting(null)}/>`
+      : html`<div class="choices">${item.choices.map((c) => html`<button class=${c.id === 'later' && item.choices.length > 1 ? 'quiet' : ''} onClick=${() => (c.id === 'attach' ? attach() : ['voice', 'message', 'note', 'edit'].includes(c.id) ? setWriting(c.id) : ask(act(c.id)))}>${c.label}</button>`)}</div>`)}
     ${label && !['voice', 'message', 'note', 'save'].includes(item.picked) && html`<span class="picked">${label}</span>`}
   </div>`;
 }
@@ -491,6 +494,9 @@ const VAULT_STORY = [
   ['vaultAdd', 'Papa adds something important', 'In the Vault tab on his phone. There’s a sample policy to try.'], ['vaultNote', 'Adds an instruction', 'Try: Contact my CA for tax matters.'],
   ['vaultSummary', 'Aarohi puts together the Legacy Summary'], ['vaultShare', 'Papa chooses what Madhav can see'], ['vaultOpen', 'Madhav opens it', 'In the Vault tab on his phone.'],
 ];
+const AGENT_STORY = [
+  ['agent', 'Give Aarohi a whole task', 'Type “Papa ke operation ki tayyari karni hai”, or “Priya ke liye dinner plan karo”.'], ['approved', 'Say yes to a step', 'Nothing is sent or saved without it.'], ['agentDone', 'She finishes and says what is left'],
+];
 function Steps({ title, steps, done }) {
   const now = steps.find(([id]) => !done.includes(id))?.[0];
   return html`<div><h2>${title}</h2><ol>${steps.map(([id, text, hint]) => html`<li class=${done.includes(id) ? 'done' : id === now ? 'now' : ''}><span>${text}${id === now && hint && html`<small>${hint}</small>`}</span></li>`)}</ol></div>`;
@@ -543,7 +549,7 @@ function App() {
       <button class="main" onClick=${() => { stop(); ask(post('nextDay')); }}>Next day</button><button onClick=${() => { stop(); world.current++; setSeen({}); ask(post('reset')); }}>Start over</button></header>
     <main class="stage">
       <section><div class="caption"><h2>Madhav’s phone</h2></div><${Phone} key=${`m${world.current}`} v=${state.views.madhav} state=${state} ask=${ask}/></section>
-      <aside class="guide"><${Steps} title="The story" steps=${STORY[state.demo]} done=${state.story}/>${state.demo === '1' && html`<${Steps} title="Legacy Vault" steps=${VAULT_STORY} done=${state.story}/>`}
+      <aside class="guide"><${Steps} title="The story" steps=${STORY[state.demo]} done=${state.story}/><${Steps} title="Aarohi plans it" steps=${AGENT_STORY} done=${state.story}/>${state.demo === '1' && html`<${Steps} title="Legacy Vault" steps=${VAULT_STORY} done=${state.story}/>`}
         <div class="services"><h3>Powered by Sarvam</h3>
           <label><input type="checkbox" checked=${state.use.mind} disabled=${!state.available} onChange=${(e) => ask(post('use', { mind: e.target.checked }))}/><span>Understanding<br/><small>Sarvam 105B, Vision, Prism and embeddings. ${state.calls.mind} requests${state.calls.failed ? `, ${state.calls.failed} failed` : ''}</small></span></label>
           <label><input type="checkbox" checked=${state.use.voice} disabled=${!state.available} onChange=${(e) => ask(post('use', { voice: e.target.checked }))}/><span>Voice<br/><small>Saaras listens, Bulbul speaks. ${state.calls.voice} requests</small></span></label>

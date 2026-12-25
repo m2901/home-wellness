@@ -11,6 +11,7 @@
     "start": "node --env-file-if-exists=.env src/index.ts",
     "test": "node --test",
     "check-live": "node --env-file-if-exists=.env scripts/check-live.ts",
+    "check-agent": "node --env-file-if-exists=.env scripts/check-agent.ts",
     "demo": "npm --prefix ../mobile run build:demo && node --env-file-if-exists=.env demo/server.ts",
     "butler": "node --env-file-if-exists=.env butler/server.ts",
     "butler:free": "BUTLER_FREE=1 node butler/server.ts",

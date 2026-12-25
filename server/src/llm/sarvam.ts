@@ -58,6 +58,31 @@ export function createSarvamLlm(opts: Options & { model?: 'sarvam-105b' | 'sarva
   };
 }
 
+/**
+ * Sarvam 105B with tools, one turn at a time. It only says which tool it would
+ * like: butler/agent.ts decides what happens.
+ */
+export function createSarvamThink(opts: Options & { onCall?: () => void; onFail?: (why: unknown) => void }) {
+  return async (messages: object[], tools: object[]): Promise<{ text: string; calls: { id: string; name: string; args: string }[] }> => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        opts.onCall?.();
+        const reply = await post('/chat/completions', { model: 'sarvam-105b', messages, tools, tool_choice: 'auto', temperature: 0.2, reasoning_effort: 'low', max_tokens: 2000 }, opts);
+        const choice = reply?.choices?.[0];
+        const calls = (choice?.message?.tool_calls ?? []).map((c: any) => ({ id: c?.id, name: c?.function?.name, args: c?.function?.arguments }));
+        const text = typeof choice?.message?.content === 'string' ? choice.message.content.trim() : '';
+        if (!['stop', 'tool_calls'].includes(choice?.finish_reason) || !calls.every((c: any) => [c.id, c.name, c.args].every((v) => typeof v === 'string')) || (!calls.length && !text)) throw unreadable();
+        return { text, calls };
+      } catch (why) {
+        if (attempt === 2 || !(why instanceof LlmError && why.retryable)) {
+          opts.onFail?.(why);
+          throw why;
+        }
+      }
+    }
+  };
+}
+
 /** Sarvam Prism: the probability (0 to 1) that the answer to a yes/no question is yes. */
 export type YesNo = (state: string, question: { instructions: string; criteria: { true: string; false: string } }) => Promise<number>;
 export function createSarvamYesNo(opts: Options): YesNo {

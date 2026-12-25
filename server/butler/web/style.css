@@ -112,3 +112,5 @@ details { margin-top: 8px; font-size: 14px; } summary { cursor: pointer; font-we
 dl { display: grid; grid-template-columns: 118px 1fr; gap: 2px 10px; margin: 0; font-size: 15px; } dt { color: var(--soft); } dd { margin: 0; }
 .missing { color: #A80F41; font-size: 14px; } .checks label { display: grid; grid-template-columns: 24px 1fr; gap: 8px; align-items: center; min-height: 36px; font-weight: 400; } .checks label input { width: 20px; min-height: 20px; margin: 0; accent-color: var(--me); }
 .overview { white-space: pre-line; overflow-wrap: anywhere; }
+.steps { list-style: none; margin: 8px 0; padding: 0 !important; display: grid; gap: 8px; } .steps li { display: grid; grid-template-columns: 24px 1fr; gap: 8px; } .steps li > span:first-child { width: 24px; height: 24px; border-radius: 50%; background: var(--pale); display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+.steps li.done > span:first-child { background: var(--me); color: #fff; } .steps small { display: block; }

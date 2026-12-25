@@ -105,6 +105,7 @@ export const SAMPLE_ANSWERS: Record<string, string> = {
   'unwell.what': 'Thoda bukhar aur sar dard hai',
   'unwell.since': 'Kal raat se',
   'unwell.doctor': 'Haan dikhaya, dawai di hai, bas',
+  agent: 'Somvar ko theek rahega, bas',
   'operation.what': 'Hernia ka chhota operation hai',
   'operation.when': 'Do hafte mein karwana hai, bas',
   sleep: 'Neend achhi aayi, sab theek hai',
