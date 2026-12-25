@@ -17,7 +17,7 @@ import type { Audio } from '../src/voice/voice.ts';
 import { sarvamBrain, simpleBrain } from './brain.ts';
 import { addDays, REPEATS } from './dates.ts';
 import { CannotRead, pageText, readPage, type Page } from './fetch-page.ts';
-import { createWording, inTheirLanguage, isRegional, REGIONAL, spokenIn, type Translate } from './languages.ts';
+import { bySentence, createWording, inTheirLanguage, isRegional, REGIONAL, spokenIn, type Translate } from './languages.ts';
 import { createBudget, createRooms, NO_LIMITS, trim } from './limits.ts';
 import { FIELDS, GROUPS, LABELS, VaultProblem } from './vault.ts';
 import { createWorld, Problem, RELATIONS, type Source } from './world.ts';
@@ -68,7 +68,7 @@ const smart = SARVAM_API_KEY ? sarvamBrain({
 }) : null;
 const think = SARVAM_API_KEY ? createSarvamThink({ ...key, onCall: () => spend('mind'), onFail: failed }) : null;
 const sarvamTranslate = SARVAM_API_KEY ? createSarvamTranslate(key) : null;
-const translate: Translate | null = sarvamTranslate && (async (...x) => {
+const translate: Translate | null = sarvamTranslate && bySentence(async (...x) => {
   spend('mind');
   try { return await sarvamTranslate(...x); } catch (why) { failed(why); throw why; }
 });

@@ -50,6 +50,16 @@ export type Translate = (text: string, from: string, to: string) => Promise<stri
 const SAME = new Set(['Voice note', 'Message', 'Vault', '']);
 const AT_ONCE = 5;
 
+/**
+ * Into English, one sentence at a time. Given a whole message, the translator sometimes blends sentences:
+ * "The report will come tomorrow. That's all." came back as news about report cards.
+ */
+export const bySentence = (translate: Translate): Translate => async (text, from, to) => {
+  const parts = to === 'en-IN' ? text.split(/(?<=[^\s.]{3}[.!?।])\s+/).filter(Boolean) : [];
+  if (parts.length < 2 || parts.length > 6) return translate(text, from, to);
+  return (await Promise.all(parts.map((part) => translate(part, from, to)))).map((part) => part.trim()).join(' ');
+};
+
 /** Translates what Aarohi says, once per sentence and language. */
 export function createWording(opts: { /** Null when switched off. */ translate: () => Translate | null; /** A sentence is ready. */ ready: () => void; /** Null: it couldn't be translated, so the original is shown. */ known?: Map<string, string | null> }) {
   const known = opts.known ?? new Map<string, string | null>();

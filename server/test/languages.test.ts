@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { factsFrom, simpleBrain } from '../butler/brain.ts';
-import { createWording, inTheirLanguage, saysDanger, spokenIn, type Translate } from '../butler/languages.ts';
+import { bySentence, createWording, inTheirLanguage, saysDanger, spokenIn, type Translate } from '../butler/languages.ts';
 import { createWorld } from '../butler/world.ts';
 import { findDangers } from '../src/conversation/emergency-words.ts';
 import { createSarvamTranslate } from '../src/llm/sarvam.ts';
@@ -146,4 +146,16 @@ test('requests to Sarvam name the language, and a busy reply is tried once more'
   assert.equal(sent[2].body.language_code, 'ta-IN');
   await createSarvamTts({ ...o, speaker: 'mine' }).speak('வணக்கம்', { language: 'ta-IN', speaker: 'nila_ta_customer' });
   assert.deepEqual([sent[3].body.language_code, sent[3].body.speaker], ['ta-IN', 'nila_ta_customer']);
+});
+
+test('replies go into English one sentence at a time, so sentences are not blended', async () => {
+  const asked: string[] = [];
+  const one = bySentence(async (text) => { asked.push(text); return ` <${text}> `; });
+  assert.equal(await one('இன்னைக்கு doctor கிட்ட போனேன். நாளைக்கு report வரும். அவ்வளவுதான்.', 'ta-IN', 'en-IN'), '<இன்னைக்கு doctor கிட்ட போனேன்.> <நாளைக்கு report வரும்.> <அவ்வளவுதான்.>');
+  asked.length = 0;
+  await one('Dr. Rao आज भेटले', 'mr-IN', 'en-IN');
+  await one('One here. Two here.', 'en-IN', 'ta-IN');
+  await one('abcd. '.repeat(9), 'ta-IN', 'en-IN');
+  assert.equal(asked.length, 3);
+  await assert.rejects(bySentence(async (text) => { if (/two/.test(text)) throw new Error('down'); return text; })('Part one. Part two.', 'ta-IN', 'en-IN'));
 });
