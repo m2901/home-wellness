@@ -116,3 +116,4 @@ dl { display: grid; grid-template-columns: 118px 1fr; gap: 2px 10px; margin: 0; 
 .steps li.done > span:first-child { background: var(--me); color: #fff; } .steps small { display: block; }
 .head select.lang { width: auto; max-width: 118px; margin-left: auto; font-size: 14px; }
 .original { margin: 6px 0 0; padding-left: 10px; border-left: 3px solid #D9C9D5; } .original small { display: block; color: var(--soft); }
+.notice { max-width: 1144px; margin: 8px auto 0; padding: 0 28px; font-size: 15px; color: var(--soft); }

@@ -1,12 +1,14 @@
 /**
- * The butler demo: two phones on one page. Runs only on this computer, keeps
- * everything in memory. With a Sarvam key it uses Sarvam; the switches on the page,
+ * The butler demo: two phones on one page. Everything stays in memory. On your own
+ * computer only you can open it. On Render each visitor gets a private room, and paid requests are limited. With a Sarvam key it uses Sarvam; the switches on the page,
  * or BUTLER_FREE=1, turn that off.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { getCookie, setCookie } from 'hono/cookie';
 import { LlmError } from '../src/llm/llm.ts';
 import { createSarvamEmbed, createSarvamLlm, createSarvamThink, createSarvamTranslate, createSarvamYesNo } from '../src/llm/sarvam.ts';
 import { createSarvamDocs, DOC_TYPES } from '../src/llm/sarvam-docs.ts';
@@ -16,12 +18,22 @@ import { sarvamBrain, simpleBrain } from './brain.ts';
 import { addDays, REPEATS } from './dates.ts';
 import { CannotRead, pageText, readPage, type Page } from './fetch-page.ts';
 import { createWording, inTheirLanguage, isRegional, REGIONAL, spokenIn, type Translate } from './languages.ts';
+import { createBudget, createRooms, NO_LIMITS, trim } from './limits.ts';
 import { FIELDS, GROUPS, LABELS, VaultProblem } from './vault.ts';
 import { createWorld, Problem, RELATIONS, type Source } from './world.ts';
 
 const { SARVAM_API_KEY, SARVAM_SPEAKER, BUTLER_FREE } = process.env;
-const PORT = Number(process.env.BUTLER_PORT ?? 4300);
-const HOSTS = [`localhost:${PORT}`, `127.0.0.1:${PORT}`];
+/** The public address, such as aarohi.onrender.com. Render sets it. Without one, only this computer can connect. */
+const PUBLIC = process.env.BUTLER_HOST || process.env.RENDER_EXTERNAL_HOSTNAME || '';
+const PORT = Number(process.env.BUTLER_PORT ?? (PUBLIC ? process.env.PORT : undefined) ?? 4300);
+const HOSTS = PUBLIC ? [PUBLIC] : [`localhost:${PORT}`, `127.0.0.1:${PORT}`];
+const ORIGINS = HOSTS.map((h) => `${PUBLIC ? 'https' : 'http'}://${h}`);
+const limit = (name: string, usual: number) => { const n = Number(process.env[name] || usual); return Number.isFinite(n) && n >= 0 ? n : usual; };
+const localToday = () => new Date().toLocaleDateString('en-CA');
+const budget = createBudget(PUBLIC ? { visitor: limit('VISITOR_LIMIT', 200), day: limit('DAILY_LIMIT', 2000), visitorFiles: 3, dayFiles: limit('DAILY_FILES', 40) } : NO_LIMITS, () => localToday());
+/** Uploads and recordings of all visitors together. */
+const MAX_STORED = 150 * 1024 * 1024;
+let stored = 0;
 const MAX_AUDIO = 5 * 1024 * 1024;
 const MAX_FILE = 10 * 1024 * 1024;
 const DEMOS: Record<string, { title: string; family: string[]; relations: string[]; /** Anniversary tomorrow, so there is something to plan. */ anniversary?: true; /** Who speaks another language when setup is skipped. */ speaks?: [string, string] }> = {
@@ -29,56 +41,65 @@ const DEMOS: Record<string, { title: string; family: string[]; relations: string
   2: { title: 'Husband and wife', family: ['priya'], relations: ['Wife'], anniversary: true },
   3: { title: 'A friend’s birthday', family: ['rohit'], relations: ['Friend'], speaks: ['rohit', 'pa'] },
 };
+const key = { apiKey: SARVAM_API_KEY ?? '' };
+/** Shared by all visitors, so the same sentence or file is never paid for twice. Only someone with the same words or file gets a match. */
+const spoken = new Map<string, Promise<Audio>>();
+const documents = new Map<string, Promise<string>>();
+const translated = new Map<string, string | null>();
+const LIMIT = 'This demo has used up its Sarvam requests for now.';
+
+/** Everything one visitor sees. Nobody else can reach it. */
+function openRoom() {
+const purse = budget.visitor();
+let links = 0;
+/** Counted before every paid request. */
+const spend = (kind: 'mind' | 'voice') => { if (!purse.spend()) throw new LlmError('The limit is reached', { retryable: false }); calls[kind]++; };
+const failed = (why: unknown) => { calls.failed++; console.error('Sarvam:', why instanceof LlmError ? why.message : (why as Error)?.name); };
 let demo = '1';
 const relations = () => Object.fromEntries(Object.entries(RELATIONS).filter(([name]) => DEMOS[demo].relations.includes(name)));
 
 const on = !!SARVAM_API_KEY && !BUTLER_FREE;
 const use = { mind: on, voice: on };
 const calls = { mind: 0, failed: 0, voice: 0 };
-const key = { apiKey: SARVAM_API_KEY ?? '' };
+const minded = () => use.mind && purse.left();
+const voiced = () => use.voice && purse.left();
 const smart = SARVAM_API_KEY ? sarvamBrain({
-  llm: createSarvamLlm(key), talk: createSarvamLlm({ ...key, model: 'sarvam-105b-conversations' }), yesNo: createSarvamYesNo(key), embed: createSarvamEmbed(key), onCall: () => calls.mind++, onFail: (why) => {
-    calls.failed++;
-    // LlmError messages never hold what people said. Others might, so only their type is logged.
-    console.error('Sarvam:', why instanceof LlmError ? why.message : (why as Error)?.name);
-  },
+  llm: createSarvamLlm(key), talk: createSarvamLlm({ ...key, model: 'sarvam-105b-conversations' }), yesNo: createSarvamYesNo(key), embed: createSarvamEmbed(key), onCall: () => spend('mind'), onFail: failed,
 }) : null;
-const think = SARVAM_API_KEY ? createSarvamThink({ ...key, onCall: () => calls.mind++, onFail: (why) => { calls.failed++; console.error('Sarvam:', why instanceof LlmError ? why.message : (why as Error)?.name); } }) : null;
+const think = SARVAM_API_KEY ? createSarvamThink({ ...key, onCall: () => spend('mind'), onFail: failed }) : null;
 const sarvamTranslate = SARVAM_API_KEY ? createSarvamTranslate(key) : null;
 const translate: Translate | null = sarvamTranslate && (async (...x) => {
-  calls.mind++;
-  try { return await sarvamTranslate(...x); } catch (why) {
-    calls.failed++;
-    console.error('Sarvam:', why instanceof LlmError ? why.message : (why as Error)?.name);
-    throw why;
-  }
+  spend('mind');
+  try { return await sarvamTranslate(...x); } catch (why) { failed(why); throw why; }
 });
-const translating = () => (use.mind ? translate : null);
-/** Kept across "Start over", so the same sentence is never paid for twice. */
-const wording = createWording({ translate: translating, ready: () => changed() });
+const translating = () => (minded() ? translate : null);
+const wording = createWording({ known: translated, translate: translating, ready: () => changed() });
 const stt = SARVAM_API_KEY ? createSarvamStt({ apiKey: SARVAM_API_KEY }) : null;
 const tts = SARVAM_API_KEY ? createSarvamTts({ apiKey: SARVAM_API_KEY, speaker: SARVAM_SPEAKER }) : null;
 
 const docs = SARVAM_API_KEY ? createSarvamDocs({ apiKey: SARVAM_API_KEY }) : null;
 const files = new Map<string, { data: Uint8Array; name: string; mimeType: string; by: string }>();
 /** Forgets a file that nothing points to any more. */
-const tidy = (id: unknown) => { if (typeof id === 'string' && !world.usesFile(id)) files.delete(id); };
+const tidy = (id: unknown) => { if (typeof id === 'string' && !world.usesFile(id)) discard(files, id); };
 const ownFile = (who: string, id: unknown) => {
   const file = files.get(String(id));
   if (!file || file.by !== who) throw new Problem('That file is gone. Please add it again.');
   return { id: String(id), name: file.name };
 };
-/** By content, so the same file is never paid for twice. */
-const documents = new Map<string, Promise<string>>();
 async function read(source: Source): Promise<Page> {
-  if (source.url) return readPage(source.url);
+  if (source.url) {
+    if (PUBLIC && ++links > 20) throw new CannotRead('That’s enough links for one visit. Try a screenshot instead.');
+    return readPage(source.url);
+  }
   const file = files.get(source.file?.id ?? '');
   if (!file) throw new CannotRead('That file is gone. Please add it again.');
   if (file.mimeType === 'text/plain') return { title: file.name, text: new TextDecoder().decode(file.data).slice(0, 60_000) };
-  if (!docs || !use.mind) throw new CannotRead('Reading files needs Sarvam. Switch on “Understanding”, or paste a link.');
+  if (!docs || !minded()) throw new CannotRead('Reading files needs Sarvam. Switch on “Understanding”, or paste a link.');
   const hash = createHash('sha256').update(file.data).digest('hex');
   if (!documents.has(hash)) {
+    if (!purse.spendFile()) throw new CannotRead('This demo has read enough files for now. Paste a link instead.');
     calls.mind++;
+    trim(documents, 100);
     const work = docs(file);
     documents.set(hash, work);
     work.catch(() => documents.delete(hash));
@@ -87,8 +108,7 @@ async function read(source: Source): Promise<Page> {
   try {
     text = await documents.get(hash)!;
   } catch (why) {
-    calls.failed++;
-    console.error('Sarvam:', why instanceof LlmError ? why.message : (why as Error)?.name);
+    failed(why);
     throw new CannotRead('Sarvam couldn’t read that file. Try a clearer photo, or a PDF of up to 20 pages.');
   }
   // Tables come back as HTML.
@@ -97,25 +117,23 @@ async function read(source: Source): Promise<Page> {
   return { title: file.name, text };
 }
 
-const localToday = () => new Date().toLocaleDateString('en-CA');
-const newWorld = () => createWorld({ translate: translating, family: DEMOS[demo].family, anniversary: DEMOS[demo].anniversary && `2020-${addDays(localToday(), 1).slice(5)}`, read, think: () => (use.mind ? think : null), changed: () => changed(), today: localToday(), brain: () => (use.mind && smart ? smart : simpleBrain) });
+const newWorld = () => createWorld({ translate: translating, family: DEMOS[demo].family, anniversary: DEMOS[demo].anniversary && `2020-${addDays(localToday(), 1).slice(5)}`, read, think: () => (minded() ? think : null), changed: () => changed(), today: localToday(), brain: () => (minded() && smart ? smart : simpleBrain) });
 let world = newWorld();
 const recordings = new Map<string, Audio>();
-/** Kept across "Start over", so the same sentence is never paid for twice. */
-const spoken = new Map<string, Promise<Audio>>();
+/** Makes room for an upload, or refuses it. */
+const store = (map: Map<string, { data: Uint8Array }>, id: string, item: { data: Uint8Array }, most: number) => {
+  while (PUBLIC && map.size >= most) discard(map, map.keys().next().value!);
+  if (PUBLIC && stored + item.data.length > MAX_STORED) throw new Problem('The demo is very busy. Please try again in a few minutes.');
+  stored += item.data.length;
+  map.set(id, item);
+};
+const discard = (map: Map<string, { data: Uint8Array }>, id: string) => { stored -= map.get(id)?.data.length ?? 0; map.delete(id); };
+const empty = () => { for (const map of [recordings, files]) for (const id of [...map.keys()]) discard(map, id); };
 
 const listeners = new Set<() => void>();
 const changed = () => { for (const tell of listeners) tell(); };
 
 const app = new Hono();
-app.use(async (c, next) => {
-  // Stops other websites open in the browser from using this server.
-  const origin = c.req.header('origin');
-  if (!HOSTS.includes(c.req.header('host') ?? '') || (origin && !HOSTS.some((h) => origin === `http://${h}`))) return c.text('Forbidden', 403);
-  if (Number(c.req.header('content-length') ?? 0) > (c.req.path === '/api/file' ? MAX_FILE : MAX_AUDIO)) return c.json({ error: c.req.path === '/api/file' ? 'That file is too big. The limit is 10 MB.' : 'That recording is too long.' }, 413);
-  await next();
-  c.header('Cache-Control', 'no-store');
-});
 app.onError((err, c) => {
   if (err instanceof Problem || err instanceof VaultProblem || err instanceof CannotRead) return c.json({ error: err.message }, 400);
   console.error(err);
@@ -124,19 +142,22 @@ app.onError((err, c) => {
 
 app.get('/api/state', (c) => c.json({
   ...world.overview(), views: Object.fromEntries((c.req.query('for') ?? '').split(',').filter(world.knows).map((id) => [id, inTheirLanguage(world.view(id), wording)])),
-  vaultGroups: GROUPS, vaultLabels: LABELS, relations: relations(), demo, demos: Object.fromEntries(Object.entries(DEMOS).map(([id, d]) => [id, d.title])), fileTypes: Object.keys(DOC_TYPES).concat('txt').map((t) => `.${t}`).join(','), repeats: REPEATS, use, calls, available: !!smart,
-  languages: { en: 'English', hi: 'Hinglish', ...(use.mind ? Object.fromEntries(Object.entries(REGIONAL).map(([id, l]) => [id, l.name])) : {}) },
+  vaultGroups: GROUPS, vaultLabels: LABELS, relations: relations(), demo, demos: Object.fromEntries(Object.entries(DEMOS).map(([id, d]) => [id, d.title])), fileTypes: Object.keys(DOC_TYPES).concat('txt').map((t) => `.${t}`).join(','), repeats: REPEATS, use: { mind: minded(), voice: voiced() }, calls, available: !!smart && purse.left(), limited: !!smart && !purse.left(), public: !!PUBLIC,
+  languages: { en: 'English', hi: 'Hinglish', ...(minded() ? Object.fromEntries(Object.entries(REGIONAL).map(([id, l]) => [id, l.name])) : {}) },
 }));
 app.get('/api/changes', () => {
   let tell: () => void;
+  let alive: ReturnType<typeof setInterval>;
   const encoder = new TextEncoder();
   return new Response(new ReadableStream({
     start(stream) {
       tell = () => { try { stream.enqueue(encoder.encode('data: changed\n\n')); } catch { listeners.delete(tell); } };
       listeners.add(tell);
+      // Keeps the connection open through Render, and notices when it has gone.
+      alive = setInterval(() => { try { stream.enqueue(encoder.encode(': still here\n\n')); } catch { clearInterval(alive); listeners.delete(tell); } }, 25_000);
       tell();
     },
-    cancel() { listeners.delete(tell); },
+    cancel() { clearInterval(alive); listeners.delete(tell); },
   }), { headers: { 'Content-Type': 'text/event-stream' } });
 });
 
@@ -192,7 +213,7 @@ const actions: Record<string, (who: string, b: Body) => unknown> = {
     demo = String(b.demo);
     actions.reset('', {});
   },
-  reset: () => { world = newWorld(); recordings.clear(); files.clear(); },
+  reset: () => { world = newWorld(); empty(); },
   use: (_, b) => {
     if (typeof b.mind === 'boolean') use.mind = b.mind && !!smart;
     if (typeof b.voice === 'boolean') use.voice = b.voice && !!stt;
@@ -239,7 +260,7 @@ app.post('/api/audio', async (c) => {
   const data = new Uint8Array(await c.req.arrayBuffer());
   if (!data.length || data.length > MAX_AUDIO) throw new Problem('That recording is empty or too long.');
   const id = randomUUID();
-  recordings.set(id, { data, mimeType: (c.req.header('content-type') ?? '').startsWith('audio/') ? c.req.header('content-type')! : 'audio/webm' });
+  store(recordings, id, { data, mimeType: (c.req.header('content-type') ?? '').startsWith('audio/') ? c.req.header('content-type')! : 'audio/webm' } as Audio, 20);
   return c.json({ id });
 });
 app.get('/api/audio/:id', (c) => {
@@ -256,7 +277,7 @@ app.post('/api/file', async (c) => {
   const data = new Uint8Array(await c.req.arrayBuffer());
   if (!data.length || data.length > MAX_FILE) throw new Problem('That file is empty or bigger than 10 MB.');
   const id = randomUUID();
-  files.set(id, { data, name, mimeType, by: c.req.query('as') ?? '' });
+  store(files, id, { data, name, mimeType, by: c.req.query('as') ?? '' } as { data: Uint8Array }, 5);
   return c.json({ id });
 });
 app.get('/api/file/:id', (c) => {
@@ -269,11 +290,11 @@ app.get('/api/file/:id', (c) => {
 });
 app.post('/api/transcribe/:id', async (c) => {
   const audio = recordings.get(c.req.param('id'));
-  if (!use.voice || !stt) throw new Problem('The Sarvam voice is switched off.');
+  if (!voiced() || !stt) throw new Problem(purse.left() ? 'The Sarvam voice is switched off.' : LIMIT);
   if (!audio) return c.notFound();
   const who = c.req.query('as') ?? '';
   const lang = world.knows(who) ? world.lang(who) : 'hi';
-  calls.voice++;
+  spend('voice');
   try {
     return c.json({ text: await stt.transcribe(audio, isRegional(lang) ? REGIONAL[lang].code : undefined) });
   } catch {
@@ -286,12 +307,14 @@ app.post('/api/transcribe/:id', async (c) => {
 app.get('/api/speak/:item', async (c) => {
   const who = c.req.query('as') ?? '';
   const item = world.item(who, c.req.param('item'));
-  if (!use.voice || !tts || item?.from !== 'butler') return c.notFound();
+  if (!tts || (!voiced() && !use.voice) || item?.from !== 'butler') return c.notFound();
   const theirs = await spokenIn(item, world.lang(who), wording);
   const text = (theirs?.text ?? item.speech ?? item.text).slice(0, 500);
   const key = `${theirs?.code ?? ''}|${text}`;
   if (!spoken.has(key)) {
-    calls.voice++;
+    if (!voiced()) return c.notFound();
+    spend('voice');
+    trim(spoken, 400);
     changed();
     const audio = tts.speak(text, theirs ? { language: theirs.code, speaker: theirs.voice, model: theirs.model } : undefined);
     spoken.set(key, audio);
@@ -305,9 +328,47 @@ app.get('/api/speak/:item', async (c) => {
   }
 });
 
+return { app, changed, close: () => { world.stopAll(); empty(); listeners.clear(); } };
+}
+
+const rooms = createRooms({ max: PUBLIC ? 150 : 1, idleMs: PUBLIC ? 2 * 3600_000 : Infinity, replaceMs: 10 * 60_000, now: Date.now, open: openRoom, close: (room) => room.close() });
+const COOKIE = 'aarohi';
+const VISITOR = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+
+const app = new Hono();
+app.get('/healthz', (c) => c.text('ok'));
+app.use(async (c, next) => {
+  // Stops other websites open in the browser from using this server.
+  const origin = c.req.header('origin');
+  if (!HOSTS.includes(c.req.header('host') ?? '') || (origin && !ORIGINS.includes(origin))) return c.text('Forbidden', 403);
+  await next();
+  c.header('Cache-Control', 'no-store');
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('X-Frame-Options', 'DENY');
+  c.header('Referrer-Policy', 'no-referrer');
+});
+const upTo = (maxSize: number, error: string) => bodyLimit({ maxSize, onError: (c) => c.json({ error }, 413) });
+app.use('/api/file', upTo(MAX_FILE, 'That file is too big. The limit is 10 MB.'));
+app.use('/api/audio', upTo(MAX_AUDIO, 'That recording is too long.'));
+app.use('/api/do/*', upTo(100_000, 'That is too long.'));
+app.use('/api/draft-track', upTo(100_000, 'That is too long.'));
+app.use('/api/vault-draft', upTo(100_000, 'That is too long.'));
+app.all('/api/*', (c) => {
+  const id = PUBLIC ? getCookie(c, COOKIE) ?? '' : '00000000-0000-0000-0000-000000000000';
+  if (!VISITOR.test(id)) return c.json({ error: 'Please allow cookies and refresh the page. They keep your demo separate from others.' }, 400);
+  const room = rooms.get(id);
+  if (!room) return c.json({ error: 'The demo is full right now. Please try again in a few minutes.' }, 503);
+  return room.app.fetch(c.req.raw);
+});
+// The visitor's own room begins with the page itself.
+app.use('/', async (c, next) => {
+  if (PUBLIC && !VISITOR.test(getCookie(c, COOKIE) ?? '')) setCookie(c, COOKIE, randomUUID(), { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: 86_400 });
+  await next();
+});
+
 const modules = new URL('../node_modules/', import.meta.url).pathname;
 app.get('/lib/preact.js', serveStatic({ root: modules, rewriteRequestPath: () => 'htm/preact/standalone.module.js' }));
 app.use('/fonts/*', serveStatic({ root: `${modules}@fontsource`, rewriteRequestPath: (p) => p.slice('/fonts'.length) }));
 app.use(serveStatic({ root: new URL('web/', import.meta.url).pathname }));
 
-serve({ fetch: app.fetch, port: PORT, hostname: '127.0.0.1' }, () => console.log(`Butler demo on http://localhost:${PORT}`));
+serve({ fetch: app.fetch, port: PORT, hostname: PUBLIC ? '0.0.0.0' : '127.0.0.1' }, () => console.log(`Butler demo on ${PUBLIC ? `https://${PUBLIC}` : `http://localhost:${PORT}`}`));

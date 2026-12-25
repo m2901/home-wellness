@@ -22,7 +22,7 @@ npm run butler           # open http://localhost:4300
 
 The product idea as a clickable web demo: two phones, each with its own animated helper, Aarohi. In `server/`, run
 `npm run butler` and open http://localhost:4300. Press **Skip setup** to jump past onboarding, and **Next day** to see
-reminders. It runs only on this computer and forgets everything when stopped. Calls are pretend.
+reminders. On your computer only you can open it, and it forgets everything when stopped. Calls are pretend.
 
 Put `SARVAM_API_KEY` in `server/.env` first. Sarvam does the understanding and the talking:
 
@@ -47,6 +47,13 @@ finds the first three on it, asks Madhav, and only then sends them to Papa or Pr
 or marked if there is nothing else. The order is the page's own, not
 a judgement of quality. Some sites (Google Maps lists, Practo, Justdial) can't be read from a link: add a screenshot. Files go
 to Sarvam, which can keep them for up to 8 days, so don't add real medical papers.
+
+### Put it online
+
+`render.yaml` sets it up on [Render](https://render.com): choose New > Blueprint, pick this repository, and paste the Sarvam key when asked.
+Never put the key in a file. Each visitor gets a private room that is forgotten after 2 hours without use. Requests to Sarvam are capped:
+200 a visitor and 2,000 a day (`VISITOR_LIMIT`, `DAILY_LIMIT`). After that, simple rules and the browser's voice take over.
+The counts start again when the server restarts, so watch the credits on the Sarvam dashboard too.
 
 ### Everyone in their own language
 

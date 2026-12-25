@@ -1,0 +1,24 @@
+# Render Blueprint: New > Blueprint, choose this repository, and paste the Sarvam key when asked.
+services:
+  - type: web
+    name: aarohi
+    runtime: node
+    rootDir: server
+    # Free sleeps after 15 minutes and takes about a minute to wake. 0.5c-512mb ($7 a month) never sleeps.
+    plan: free
+    region: singapore
+    buildCommand: npm ci --omit=dev
+    startCommand: node butler/server.ts
+    healthCheckPath: /healthz
+    envVars:
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: NODE_VERSION
+        value: 24.24.0
+      - key: TZ
+        value: Asia/Kolkata
+      # Requests to Sarvam a day, for everyone together, and for one visitor.
+      - key: DAILY_LIMIT
+        value: "2000"
+      - key: VISITOR_LIMIT
+        value: "200"

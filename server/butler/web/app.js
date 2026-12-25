@@ -515,6 +515,7 @@ function App() {
   const [other, setOther] = useState('');
   const [seen, setSeen] = useState({});
   const [toast, setToast] = useState('');
+  const [problem, setProblem] = useState('');
   const seq = useRef(0);
   const world = useRef(0);
   const shown = useRef(other);
@@ -523,7 +524,10 @@ function App() {
   const demo = useRef(null);
   const load = async () => {
     const n = ++latest.current;
-    const next = await (await fetch(`/api/state?for=madhav,${shown.current}`)).json();
+    const reply = await fetch(`/api/state?for=madhav,${shown.current}`);
+    const next = await reply.json();
+    if (!reply.ok) return setProblem(next.error);
+    setProblem('');
     if (n !== latest.current) return;
     if (next.demo !== demo.current || !next.views[shown.current]) {
       demo.current = next.demo; seq.current = next.focus.seq; world.current++; setSeen({});
@@ -545,6 +549,7 @@ function App() {
   }, []);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 5000); return () => clearTimeout(t); }, [toast]);
   const ask = (promise) => promise.then(() => true, (e) => { setToast(e.message); return false; });
+  if (problem) return html`<p role="alert" style="padding:24px">${problem}</p>`;
   if (!state?.views[other]) return html`<p style="padding:24px">Loading…</p>`;
   const right = state.views[other];
   const people = state.people.filter((p) => p.id !== 'madhav');
@@ -555,6 +560,7 @@ function App() {
       <div class="people" role="group" aria-label="Demo">${Object.entries(state.demos).map(([id, title]) => html`<button aria-pressed=${id === state.demo} title=${title} onClick=${() => { if (id !== state.demo) { stop(); ask(post('demo', { demo: id })); } }}>Demo ${id}</button>`)}</div><b>${day(state.today, { weekday: 'long', day: 'numeric', month: 'long' })}</b>
       ${!state.story.includes('home') && html`<button onClick=${() => ask(post('fillIn'))}>Skip setup</button>`}
       <button class="main" onClick=${() => { stop(); ask(post('nextDay')); }}>Next day</button><button onClick=${() => { stop(); world.current++; setSeen({}); ask(post('reset')); }}>Start over</button></header>
+    ${(state.public || state.limited) && html`<p class="notice">${state.limited ? 'The demo has used up its Sarvam requests for now, so simple rules and your browser’s voice have taken over.' : 'A demo with pretend people. Only you can see what you do here, and it is forgotten after 2 hours without use. What you type, say or upload goes to Sarvam, so please don’t use real private details.'}</p>`}
     <main class="stage">
       <section><div class="caption"><h2>Madhav’s phone</h2></div><${Phone} key=${`m${world.current}`} v=${state.views.madhav} state=${state} ask=${ask}/></section>
       <aside class="guide"><${Steps} title="The story" steps=${STORY[state.demo]} done=${state.story}/><${Steps} title="Aarohi plans it" steps=${AGENT_STORY} done=${state.story}/>${state.demo === '1' && html`<${Steps} title="Legacy Vault" steps=${VAULT_STORY} done=${state.story}/>`}

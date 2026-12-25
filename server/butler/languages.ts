@@ -1,3 +1,4 @@
+import { trim } from './limits.ts';
 import type { Item } from './world.ts';
 
 /**
@@ -50,9 +51,8 @@ const SAME = new Set(['Voice note', 'Message', 'Vault', '']);
 const AT_ONCE = 5;
 
 /** Translates what Aarohi says, once per sentence and language. */
-export function createWording(opts: { /** Null when switched off. */ translate: () => Translate | null; /** A sentence is ready. */ ready: () => void }) {
-  /** Null: it couldn't be translated, so the original is shown. */
-  const known = new Map<string, string | null>();
+export function createWording(opts: { /** Null when switched off. */ translate: () => Translate | null; /** A sentence is ready. */ ready: () => void; /** Null: it couldn't be translated, so the original is shown. */ known?: Map<string, string | null> }) {
+  const known = opts.known ?? new Map<string, string | null>();
   const pending = new Map<string, Promise<string | null>>();
   let active = 0;
   const queue: (() => void)[] = [];
@@ -71,6 +71,7 @@ export function createWording(opts: { /** Null when switched off. */ translate: 
         let done: string | null = null;
         try { done = (await translate(text, from, REGIONAL[lang].code)).trim() || null; } catch { /* The original is shown. */ }
         leave();
+        trim(known, 5000);
         known.set(key, done);
         pending.delete(key);
         opts.ready();
