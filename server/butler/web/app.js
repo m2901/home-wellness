@@ -48,7 +48,7 @@ const Aarohi = ({ mood = '' }) => html`<div class=${`aarohi ${mood}`} aria-hidde
   <img class="blink" src="aarohi/blink.webp" alt=""/>${mood === 'talk' && html`<img class="mouth" src="aarohi/talk.webp" alt=""/>`}
 </div></div>`;
 
-/** Adds a link or a file. The helper reads it, and asks before sending it to anyone. */
+/** Adds a link or a file. Aarohi reads it, and asks before sending it to anyone. */
 function Attach({ v, use, types, close }) {
   const english = v.me.lang !== 'hi';
   const [url, setUrl] = useState('');
@@ -459,7 +459,7 @@ function Phone({ v, two, state: all, ask }) {
   return html`<div class=${`phone ${two ? 'two' : ''}`}>
     ${!v.me.loggedIn ? html`<${Login} ask=${ask}/>` : html`
       <div class="head"><${Aarohi} mood=${mood}/>
-        <div><h2>${state.helper}</h2><p>${v.me.name.split(' ')[0]}’s helper</p><small>${day(v.today, { weekday: 'long', day: 'numeric', month: 'long' })}</small></div>
+        <div><h2>${state.helper}</h2><p>${v.me.name.split(' ')[0]}’s assistant</p><small>${day(v.today, { weekday: 'long', day: 'numeric', month: 'long' })}</small></div>
         <select class="lang" aria-label="Aarohi’s language" value=${v.me.lang} onChange=${(e) => ask(post('lang', { ...as, lang: e.target.value }))}>${Object.entries(state.languages[v.me.lang] ? state.languages : { ...state.languages, [v.me.lang]: v.me.lang }).map(([id, name]) => html`<option value=${id}>${name}</option>`)}</select></div>
       ${v.invitations.map((i) => html`<div class="body" style="flex:none" key=${i.id}><div class="card"><h3>${i.by} invites you to ${i.name}</h3>
         <small>Aarohi will pass on questions from people in this home. What you send, and the main points from it, including about your health, go to the person who asked. You can always say “Abhi nahi”.</small>
@@ -480,7 +480,7 @@ function Phone({ v, two, state: all, ask }) {
 const STORY = {
 1: [
   ['login', 'Madhav logs in'], ['invite', 'Adds Papa and Mummy', 'In the Family tab. Or press Skip setup.'], ['accept', 'They accept', 'Pick each person above the right phone.'],
-  ['checkin', 'Aarohi offers to ask about Papa’s day'], ['reply', 'Papa answers', 'Try: doctor ne operation ka bola hai, hospital dekhna padega.'], ['summary', 'The main points are saved as notes'],
+  ['checkin', 'Aarohi offers to ask about Papa’s day', 'On Madhav’s phone, press “Yes, please ask”.'], ['reply', 'Papa answers', 'Try: doctor ne operation ka bola hai, hospital dekhna padega.'], ['summary', 'The main points are saved as notes'],
   ['todo', 'Aarohi brings up what still has to be done'], ['read', 'Madhav adds a link or a screenshot of hospitals', 'With the paperclip on his phone.'],
   ['shared', 'He approves, and Papa gets the top 3'], ['chosen', 'Papa picks one'], ['nextDay', 'Next day', 'Press the button at the top.'],
 ],
@@ -503,11 +503,24 @@ const VAULT_STORY = [
   ['vaultSummary', 'Aarohi puts together the Legacy Summary'], ['vaultShare', 'Papa chooses what Madhav can see'], ['vaultOpen', 'Madhav opens it', 'In the Vault tab on his phone.'],
 ];
 const AGENT_STORY = [
-  ['agent', 'Give Aarohi a whole task', 'Type “Papa ke operation ki tayyari karni hai”, or “Priya ke liye dinner plan karo”.'], ['approved', 'Say yes to a step', 'Nothing is sent or saved without it.'], ['agentDone', 'She finishes and says what is left'],
+  ['agent', 'Tell her what to plan', 'Type “Papa ke operation ki tayyari karni hai”, or “Priya ke liye dinner plan karo”.'], ['approved', 'Say yes to a step', 'Nothing is sent or saved without it.'], ['agentDone', 'She finishes and says what is left'],
 ];
-function Steps({ title, steps, done }) {
-  const now = steps.find(([id]) => !done.includes(id))?.[0];
-  return html`<div><h2>${title}</h2><ol>${steps.map(([id, text, hint]) => html`<li class=${done.includes(id) ? 'done' : id === now ? 'now' : ''}><span>${text}${id === now && hint && html`<small>${hint}</small>`}</span></li>`)}</ol></div>`;
+const Lines = ({ steps, done, now }) => html`<ol>${steps.map(([id, text]) => html`<li class=${done.includes(id) ? 'done' : id === now ? 'now' : ''}>${text}</li>`)}</ol>`;
+/** Only what to do now, and what comes after it. The rest is one press away. */
+function Story({ steps, done }) {
+  const at = steps.findIndex(([id]) => !done.includes(id));
+  const [now, text, hint] = steps[at] ?? [];
+  const passed = steps.filter(([id]) => done.includes(id)).length;
+  const next = at < 0 ? [] : steps.slice(at + 1).filter(([id]) => !done.includes(id)).slice(0, 2);
+  return html`<section class="story"><div class="count"><h2>The story</h2><span>${passed} of ${steps.length}</span></div>
+    <div class="bar" role="progressbar" aria-label="Story progress" aria-valuemin="0" aria-valuemax=${steps.length} aria-valuenow=${passed}><i style=${`width:${(passed / steps.length) * 100}%`}></i></div>
+    <div class="step" aria-live="polite">${now ? html`<small>Now</small><b>${text}</b>${hint && html`<p>${hint}</p>`}` : html`<b>That’s the whole story</b><p>Press Start over, or try another demo.</p>`}</div>
+    ${!!next.length && html`<div class="next"><small>Up next</small>${next.map(([id, t]) => html`<p key=${id}>${t}</p>`)}</div>`}
+    <details><summary>See all steps</summary><${Lines} steps=${steps} done=${done} now=${now}/></details></section>`;
+}
+function More({ title, steps, done }) {
+  const now = steps.find(([id]) => !done.includes(id));
+  return html`<details><summary>${title}</summary>${now?.[2] && html`<p class="hint">${now[2]}</p>`}<${Lines} steps=${steps} done=${done} now=${now?.[0]}/></details>`;
 }
 
 function App() {
@@ -563,11 +576,12 @@ function App() {
     ${(state.public || state.limited) && html`<p class="notice">${state.limited ? 'The demo has used up its Sarvam requests for now, so simple rules and your browser’s voice have taken over.' : 'A demo with pretend people. Only you can see what you do here, and it is forgotten after 2 hours without use. What you type, say or upload goes to Sarvam, so please don’t use real private details.'}</p>`}
     <main class="stage">
       <section><div class="caption"><h2>Madhav’s phone</h2></div><${Phone} key=${`m${world.current}`} v=${state.views.madhav} state=${state} ask=${ask}/></section>
-      <aside class="guide"><${Steps} title="The story" steps=${STORY[state.demo]} done=${state.story}/><${Steps} title="Aarohi plans it" steps=${AGENT_STORY} done=${state.story}/>${state.demo === '1' && html`<${Steps} title="Legacy Vault" steps=${VAULT_STORY} done=${state.story}/>`}
-        <div class="services"><h3>Powered by Sarvam</h3>
+      <aside class="guide"><${Story} key=${state.demo} steps=${STORY[state.demo]} done=${state.story}/>
+        <section class="more"><h3>More to try</h3><${More} title="Give Aarohi a whole task" steps=${AGENT_STORY} done=${state.story}/>${state.demo === '1' && html`<${More} title="Legacy Vault" steps=${VAULT_STORY} done=${state.story}/>`}</section>
+        <details class="services"><summary>Powered by Sarvam <small>${state.calls.mind + state.calls.voice} requests</small></summary>
           <label><input type="checkbox" checked=${state.use.mind} disabled=${!state.available} onChange=${(e) => ask(post('use', { mind: e.target.checked }))}/><span>Understanding<br/><small>Sarvam 105B, Translate, Vision, Prism and embeddings. ${state.calls.mind} requests${state.calls.failed ? `, ${state.calls.failed} failed` : ''}</small></span></label>
           <label><input type="checkbox" checked=${state.use.voice} disabled=${!state.available} onChange=${(e) => ask(post('use', { voice: e.target.checked }))}/><span>Voice<br/><small>Saaras listens, Bulbul speaks. ${state.calls.voice} requests</small></span></label>
-          <small>Switched off, simple rules and the browser’s own voice take over. Chrome then sends recordings to Google.</small></div></aside>
+          <small>Switched off, simple rules and the browser’s own voice take over. Chrome then sends recordings to Google.</small></details></aside>
       <section><div class="caption"><div class="people">${people.map((p) => html`<button aria-pressed=${p.id === other} onClick=${() => setOther(p.id)}>${p.name}${p.relation ? `, ${p.relation}` : ''}${p.id !== other && p.count > (seen[p.id] ?? 0) && html`<span class="dot" title="New"></span>`}</button>`)}</div></div>
         ${right && html`<${Phone} key=${`${other}${world.current}`} two v=${right} state=${state} ask=${ask}/>`}</section>
     </main>${toast && html`<div class="toast" role="alert">${toast}</div>`}`;

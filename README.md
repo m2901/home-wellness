@@ -1,6 +1,6 @@
 # Aarohi: call family more
 
-Most of us mean to call home more often, and then the day gets away. Aarohi is a helper for each person in a family. She remembers
+Most of us mean to call home more often, and then the day gets away. Aarohi is an assistant for each person in a family. She remembers
 birthdays and doctor's visits, asks how everyone is, brings back the answer, and says when it is time to call. Papa can speak Tamil while
 his son reads English.
 
@@ -20,7 +20,7 @@ cp .env.example .env     # then put your SARVAM_API_KEY in it
 npm run butler           # open http://localhost:4300
 ```
 
-The product idea as a clickable web demo: two phones, each with its own animated helper, Aarohi. In `server/`, run
+The product idea as a clickable web demo: two phones, each with its own animated assistant, Aarohi. In `server/`, run
 `npm run butler` and open http://localhost:4300. Press **Skip setup** to jump past onboarding, and **Next day** to see
 reminders. On your computer only you can open it, and it forgets everything when stopped. Calls are pretend.
 
@@ -33,7 +33,7 @@ Put `SARVAM_API_KEY` in `server/.env` first. Sarvam does the understanding and t
 | Token Factory embeddings | Finds the right notes across Hindi, Hinglish and English |
 | Saaras | Turns voice notes into words |
 | Sarvam Vision | Reads photos, PDFs and Word files that someone adds |
-| Bulbul | The helper's voice, with a native voice for each language |
+| Bulbul | Aarohi's voice, with a native voice for each language |
 | Sarvam Translate | Lets each person read, hear and answer in their own language: Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil or Telugu, besides Hinglish and English |
 
 Pick a story at the top:
