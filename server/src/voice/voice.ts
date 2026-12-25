@@ -6,11 +6,11 @@ export interface SpeechToText {
    * The words spoken, or "" if none were heard. Callers must not send silence:
    * Sarvam answers it with "हाँ" (yes), which could be taken as a real reply.
    */
-  transcribe(audio: Audio): Promise<string>;
+  transcribe(audio: Audio, language?: string): Promise<string>;
 }
 export interface TextToSpeech {
   /** Reads the text exactly as given. */
-  speak(text: string): Promise<Audio>;
+  speak(text: string, voice?: { language: string; speaker: string }): Promise<Audio>;
 }
 
 /** Messages must never contain transcripts, spoken text or keys: they end up in logs. */

@@ -44,7 +44,8 @@ Put `SARVAM_API_KEY` in `server/.env` first. Sarvam does the understanding and t
 | Token Factory embeddings | Finds the right notes across Hindi, Hinglish and English |
 | Saaras | Turns voice notes into words |
 | Sarvam Vision | Reads photos, PDFs and Word files that someone adds |
-| Bulbul | The helper's voice |
+| Bulbul | The helper's voice, with a native voice for each language |
+| Sarvam Translate | Lets each person read, hear and answer in their own language: Tamil, Bengali, Marathi or Telugu, besides Hinglish and English |
 
 Pick a story at the top:
 
@@ -56,6 +57,13 @@ finds the first three on it, asks Madhav, and only then sends them to Papa or Pr
 or marked if there is nothing else. The order is the page's own, not
 a judgement of quality. Some sites (Google Maps lists, Practo, Justdial) can't be read from a link: add a screenshot. Files go
 to Sarvam, which can keep them for up to 8 days, so don't add real medical papers.
+
+### Everyone in their own language
+
+Pick a language at the top of either phone. Papa can speak Tamil while Madhav reads English: each sees a translation with the
+original words under it, and notes quote what was really said. Names, hospitals to choose from and Vault details are never
+translated. Danger is checked in the person's own words as well as in the translation, so an alarm doesn't depend on
+the translation being right. Native speakers haven't checked the wording yet. Languages are one table in `butler/languages.ts`.
 
 ### Aarohi plans it: the agent harness
 

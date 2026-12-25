@@ -8,13 +8,14 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { LlmError } from '../src/llm/llm.ts';
-import { createSarvamEmbed, createSarvamLlm, createSarvamThink, createSarvamYesNo } from '../src/llm/sarvam.ts';
+import { createSarvamEmbed, createSarvamLlm, createSarvamThink, createSarvamTranslate, createSarvamYesNo } from '../src/llm/sarvam.ts';
 import { createSarvamDocs, DOC_TYPES } from '../src/llm/sarvam-docs.ts';
 import { createSarvamStt, createSarvamTts } from '../src/voice/sarvam.ts';
 import type { Audio } from '../src/voice/voice.ts';
 import { sarvamBrain, simpleBrain } from './brain.ts';
 import { addDays, REPEATS } from './dates.ts';
 import { CannotRead, pageText, readPage, type Page } from './fetch-page.ts';
+import { createWording, inTheirLanguage, isRegional, REGIONAL, spokenIn, type Translate } from './languages.ts';
 import { FIELDS, GROUPS, LABELS, VaultProblem } from './vault.ts';
 import { createWorld, Problem, RELATIONS, type Source } from './world.ts';
 
@@ -43,6 +44,18 @@ const smart = SARVAM_API_KEY ? sarvamBrain({
   },
 }) : null;
 const think = SARVAM_API_KEY ? createSarvamThink({ ...key, onCall: () => calls.mind++, onFail: (why) => { calls.failed++; console.error('Sarvam:', why instanceof LlmError ? why.message : (why as Error)?.name); } }) : null;
+const sarvamTranslate = SARVAM_API_KEY ? createSarvamTranslate(key) : null;
+const translate: Translate | null = sarvamTranslate && (async (...x) => {
+  calls.mind++;
+  try { return await sarvamTranslate(...x); } catch (why) {
+    calls.failed++;
+    console.error('Sarvam:', why instanceof LlmError ? why.message : (why as Error)?.name);
+    throw why;
+  }
+});
+const translating = () => (use.mind ? translate : null);
+/** Kept across "Start over", so the same sentence is never paid for twice. */
+const wording = createWording({ translate: translating, ready: () => changed() });
 const stt = SARVAM_API_KEY ? createSarvamStt({ apiKey: SARVAM_API_KEY }) : null;
 const tts = SARVAM_API_KEY ? createSarvamTts({ apiKey: SARVAM_API_KEY, speaker: SARVAM_SPEAKER }) : null;
 
@@ -85,7 +98,7 @@ async function read(source: Source): Promise<Page> {
 }
 
 const localToday = () => new Date().toLocaleDateString('en-CA');
-const newWorld = () => createWorld({ family: DEMOS[demo].family, anniversary: DEMOS[demo].anniversary && `2020-${addDays(localToday(), 1).slice(5)}`, read, think: () => (use.mind ? think : null), changed: () => changed(), today: localToday(), brain: () => (use.mind && smart ? smart : simpleBrain) });
+const newWorld = () => createWorld({ translate: translating, family: DEMOS[demo].family, anniversary: DEMOS[demo].anniversary && `2020-${addDays(localToday(), 1).slice(5)}`, read, think: () => (use.mind ? think : null), changed: () => changed(), today: localToday(), brain: () => (use.mind && smart ? smart : simpleBrain) });
 let world = newWorld();
 const recordings = new Map<string, Audio>();
 /** Kept across "Start over", so the same sentence is never paid for twice. */
@@ -110,8 +123,9 @@ app.onError((err, c) => {
 });
 
 app.get('/api/state', (c) => c.json({
-  ...world.overview(), views: Object.fromEntries((c.req.query('for') ?? '').split(',').filter(world.knows).map((id) => [id, world.view(id)])),
+  ...world.overview(), views: Object.fromEntries((c.req.query('for') ?? '').split(',').filter(world.knows).map((id) => [id, inTheirLanguage(world.view(id), wording)])),
   vaultGroups: GROUPS, vaultLabels: LABELS, relations: relations(), demo, demos: Object.fromEntries(Object.entries(DEMOS).map(([id, d]) => [id, d.title])), fileTypes: Object.keys(DOC_TYPES).concat('txt').map((t) => `.${t}`).join(','), repeats: REPEATS, use, calls, available: !!smart,
+  languages: { en: 'English', hi: 'Hinglish', ...(use.mind ? Object.fromEntries(Object.entries(REGIONAL).map(([id, l]) => [id, l.name])) : {}) },
 }));
 app.get('/api/changes', () => {
   let tell: () => void;
@@ -161,10 +175,10 @@ const actions: Record<string, (who: string, b: Body) => unknown> = {
   details: (who, b) => world.saveDetails(who, b),
   moveReminder: (who, b) => world.moveReminder(who, b.id, b.date),
   finishTodo: (who, b) => world.finishTodo(who, b.id),
-  addTrack: (who, b) => world.addTrack(who, b),
+  addTrack: async (who, b) => world.addTrack(who, { ...b, name: await world.english(who, b.name), question: await world.english(who, b.question) }),
   removeTrack: (who, b) => world.removeTrack(who, b.id),
   forget: (who, b) => world.forget(who, b.id),
-  lang: (who, b) => world.setLang(who, b.lang),
+  lang: (who, b) => { wording.retry(); world.setLang(who, b.lang); },
   next: (who) => world.whatsNext(who),
   stopTask: (who) => world.stopTask(who),
   nextDay: () => world.nextDay(),
@@ -196,7 +210,8 @@ app.post('/api/do/:action', async (c) => {
 
 app.post('/api/draft-track', async (c) => {
   const body = await c.req.json<Body>();
-  return c.json(world.draft(String(body.as ?? ''), body.text));
+  const who = String(body.as ?? '');
+  return c.json(world.draft(who, await world.english(who, body.text)));
 });
 
 /** Reads a paper or a spoken note into a record to check. Saves nothing. */
@@ -209,7 +224,7 @@ app.post('/api/vault-draft', async (c) => {
       const page = await read({ file });
       return c.json(await world.vaultDraft(who, { text: page.text, title: file.name }));
     }
-    const text = typeof body.text === 'string' ? body.text.trim().slice(0, 1000) : '';
+    const text = String(await world.english(who, typeof body.text === 'string' ? body.text.trim().slice(0, 1000) : ''));
     if (!text) throw new Problem('I couldn’t make out any words. Type them instead.');
     return c.json(await world.vaultDraft(who, { text, title: '' }));
   } finally {
@@ -252,9 +267,11 @@ app.post('/api/transcribe/:id', async (c) => {
   const audio = recordings.get(c.req.param('id'));
   if (!use.voice || !stt) throw new Problem('The Sarvam voice is switched off.');
   if (!audio) return c.notFound();
+  const who = c.req.query('as') ?? '';
+  const lang = world.knows(who) ? world.lang(who) : 'hi';
   calls.voice++;
   try {
-    return c.json({ text: await stt.transcribe(audio) });
+    return c.json({ text: await stt.transcribe(audio, isRegional(lang) ? REGIONAL[lang].code : undefined) });
   } catch {
     throw new Problem('Sarvam couldn’t hear that. Type the words instead.');
   } finally {
@@ -263,18 +280,21 @@ app.post('/api/transcribe/:id', async (c) => {
 });
 /** Only text the butler already sent to this phone can be spoken, never free text. */
 app.get('/api/speak/:item', async (c) => {
-  const item = world.item(c.req.query('as') ?? '', c.req.param('item'));
+  const who = c.req.query('as') ?? '';
+  const item = world.item(who, c.req.param('item'));
   if (!use.voice || !tts || item?.from !== 'butler') return c.notFound();
-  const text = (item.speech ?? item.text).slice(0, 500);
-  if (!spoken.has(text)) {
+  const theirs = await spokenIn(item, world.lang(who), wording);
+  const text = (theirs?.text ?? item.speech ?? item.text).slice(0, 500);
+  const key = `${theirs?.code ?? ''}|${text}`;
+  if (!spoken.has(key)) {
     calls.voice++;
     changed();
-    const audio = tts.speak(text);
-    spoken.set(text, audio);
-    audio.catch(() => spoken.delete(text));
+    const audio = tts.speak(text, theirs ? { language: theirs.code, speaker: theirs.voice } : undefined);
+    spoken.set(key, audio);
+    audio.catch(() => spoken.delete(key));
   }
   try {
-    const audio = await spoken.get(text)!;
+    const audio = await spoken.get(key)!;
     return new Response(audio.data, { headers: { 'Content-Type': audio.mimeType } });
   } catch {
     return c.json({ error: 'Sarvam couldn’t speak.' }, 502);

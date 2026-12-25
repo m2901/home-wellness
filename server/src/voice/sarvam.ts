@@ -22,17 +22,17 @@ async function call(path: string, init: { headers?: Record<string, string>; body
   throw new VoiceError(`Sarvam returned ${res.status}`, res.status === 429 || res.status >= 500);
 }
 
-/** Hindi, Hinglish or English speech. English words stay in Latin letters, Hindi in Devanagari. */
+/** Hindi, Hinglish or English speech, unless another language is given. English words stay in Latin letters, the rest in its own script. */
 export function createSarvamStt(opts: Options): SpeechToText {
   return {
-    async transcribe({ data, mimeType }) {
+    async transcribe({ data, mimeType }, language = 'hi-IN') {
       const form = new FormData();
       // Sarvam wants a plain type: browsers send "audio/webm;codecs=opus".
       const type = mimeType.split(';')[0].trim();
       form.set('file', new Blob([data], { type }), `answer.${type.split('/')[1] ?? 'webm'}`);
       form.set('model', 'saaras:v4');
       form.set('mode', 'codemix');
-      form.set('language_code', 'hi-IN');
+      form.set('language_code', language);
       const reply = await call('/speech-to-text', { body: form }, opts);
       if (typeof reply?.transcript !== 'string') throw new VoiceError('Sarvam sent no transcript', true);
       return reply.transcript.trim();
@@ -43,14 +43,14 @@ export function createSarvamStt(opts: Options): SpeechToText {
 /** Voices: https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/voices */
 export function createSarvamTts(opts: Options & { speaker?: string }): TextToSpeech {
   return {
-    async speak(text) {
+    async speak(text, voice) {
       const reply = await call('/text-to-speech', {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           text,
-          language_code: 'hi-IN',
+          language_code: voice?.language ?? 'hi-IN',
           model: 'bulbul:v4-flash',
-          speaker: opts.speaker || 'roopa_hi_companion',
+          speaker: voice?.speaker || opts.speaker || 'roopa_hi_companion',
           output_audio_codec: 'mp3',
         }),
       }, opts);

@@ -26,7 +26,7 @@ export const UNWELL = words('not (?:feeling )?(?:well|good|ok|okay)|unwell|sick|
 
 export const OPERATION = words('operation|surgery|admit|ऑपरेशन|ऑपरेसन|सर्जरी|भर्ती');
 /** Something still has to be done: "hospital dekhna padega", "dawai lani hai". */
-export const TO_DO = words('(?:\\p{L}+n[aei]) (?:hai|hain|he|hoga|hogi|padega|padegi|padenge|parega)|chahiye|need to|have to|has to|must'
+export const TO_DO = words('(?:\\p{L}+n[aei]) (?:hai|hain|he|hoga|hogi|padega|padegi|padenge|parega)|chahiye|need to|have to|has to|must|(?:we|you) should'
   + '|[\\p{L}\\p{M}]+(?:ना|नी|ने) (?:है|हैं|होगा|होगी|पड़ेगा|पड़ेगी|पड़ेंगे|पड़ेगा|पड़ेगी|पड़ेंगे)|चाहिए');
 
 const DOCTOR = '(?:doctor|doc|dr|hospital|clinic|डॉक्टर|अस्पताल|हॉस्पिटल)';

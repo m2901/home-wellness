@@ -24,7 +24,7 @@ function play(item, who, use, done) {
     if (current !== me) return;
     const u = new SpeechSynthesisUtterance(item.speech ?? item.text);
     const hindi = /[\u0900-\u097F]/.test(u.text) || item.speech;
-    u.lang = hindi ? 'hi-IN' : 'en-IN';
+    u.lang = item.locale ?? (hindi ? 'hi-IN' : 'en-IN');
     const voice = speechSynthesis.getVoices().find((v) => v.lang.replace('_', '-') === u.lang);
     if (voice) u.voice = voice;
     u.onend = u.onerror = end;
@@ -50,7 +50,7 @@ const Aarohi = ({ mood = '' }) => html`<div class=${`aarohi ${mood}`} aria-hidde
 
 /** Adds a link or a file. The helper reads it, and asks before sending it to anyone. */
 function Attach({ v, use, types, close }) {
-  const english = v.me.lang === 'en';
+  const english = v.me.lang !== 'hi';
   const [url, setUrl] = useState('');
   const [file, setFile] = useState(null);
   const [error, setError] = useState('');
@@ -116,7 +116,7 @@ function Composer({ voice, sample, use, submit, cancel, listening, action = 'Sen
     let listener = null;
     if (!use.voice && Recognition) {
       listener = new Recognition();
-      Object.assign(listener, { lang: 'hi-IN', continuous: true, interimResults: true });
+      Object.assign(listener, { lang: use.locale ?? 'hi-IN', continuous: true, interimResults: true });
       listener.onresult = (e) => setText([...e.results].map((r) => r[0].transcript).join(' ').trim());
       listener.onerror = () => {};
       try { listener.start(); } catch { listener = null; }
@@ -138,7 +138,7 @@ function Composer({ voice, sample, use, submit, cancel, listening, action = 'Sen
         if (!res.ok) throw new Error(error);
         setTake({ id, url: URL.createObjectURL(blob) });
         if (use.voice) {
-          const heard = await (await fetch(`/api/transcribe/${id}`, { method: 'POST' })).json();
+          const heard = await (await fetch(`/api/transcribe/${id}?as=${use.as}`, { method: 'POST' })).json();
           if (heard.error) setError(heard.error); else setText(heard.text);
         }
       } catch (e) { setError(e.message); }
@@ -191,6 +191,7 @@ function Message({ item, v, use, ask, attach, talk, talking, listening }) {
       <button aria-label=${talking ? 'Stop' : 'Play voice note'} onClick=${() => talk(item)}>${talking ? html`<${Stop}/>` : html`<${Play}/>`}</button>
       <span class="wave">${WAVE.map((h) => html`<i style=${`height:${h}%`}></i>`)}</span></div>`}
     ${item.text}
+    ${item.original && html`<p class="original"><small>${item.from === 'butler' ? 'Exact message' : 'Original'}</small>${item.original}</p>`}
     ${item.task && html`<ul class="steps">${item.task.steps.map((s) => html`<li class=${s.status}><span aria-hidden="true">${{ done: '✓', no: '–', failed: '!', asking: '?', doing: '…' }[s.status]}</span><span>${s.label}${{ asking: html`<small>Waiting for your yes</small>`, no: html`<small>Not done</small>`, failed: html`<small>Didn’t work</small>` }[s.status]}</span></li>`)}</ul>
       <small role="status">${{ working: 'Working…', asking: 'I need your answer below.', waiting: 'Waiting for a reply.', done: 'Finished.', stopped: 'Stopped.' }[item.task.state]}</small>
       ${!['done', 'stopped'].includes(item.task.state) && html`<button class="plain" onClick=${() => ask(post('stopTask', { as: v.me.id }))}>Stop</button>`}`}
@@ -214,7 +215,7 @@ function Chat({ v, use, types, ask, talk, playing, listening }) {
   const box = useRef(null);
   useEffect(() => { box.current.scrollTop = box.current.scrollHeight; }, [v.feed.length, v.thinking]);
   let last = null;
-  const english = v.me.lang === 'en';
+  const english = v.me.lang !== 'hi';
   return html`<div class="body" ref=${box} aria-live="polite">
       ${!v.feed.length && html`<div class="msg">${v.homes.length ? 'Add your family in the Family tab. I’ll start once someone joins.' : 'Create a home in the Family tab, and I’ll get to work.'}</div>`}
       ${v.feed.map((item) => { const fresh = item.day !== last; last = item.day; return html`${fresh && html`<div class="day" key=${item.day}>${day(item.day)}</div>`}
@@ -224,8 +225,8 @@ function Chat({ v, use, types, ask, talk, playing, listening }) {
     ${adding && html`<${Attach} v=${v} use=${use} types=${types} close=${() => setAdding(false)}/>`}
     ${talking && html`<div class="say"><b>${v.replyTo ? (english ? `Your reply to ${v.replyTo}` : `${v.replyTo} ko jawaab`) : (english ? 'Talk to Aarohi' : 'Aarohi se baat karein')}</b><${Composer} voice listening=${listening} use=${use} sample=${v.feed.findLast((i) => i.kindOfCard === 'reply' && i.choices && !i.picked)?.sample} submit=${(x) => post('chat', { as: v.me.id, ...x }).then(() => setTalking(false))} cancel=${() => setTalking(false)}/></div>`}
     ${!!v.homes.length && !talking && !adding && html`<form class="bottom" onSubmit=${(e) => { e.preventDefault(); if (text.trim()) { ask(post('chat', { as: v.me.id, text })); setText(''); } }}>
-      <input aria-label="Ask Aarohi" onFocus=${() => listening(true)} onBlur=${() => listening(false)} placeholder=${v.replyTo ? (english ? `Reply to ${v.replyTo}` : 'Jawaab dein') : english ? 'Ask Aarohi' : 'Poochiye'} value=${text} onInput=${(e) => setText(e.target.value)}/>
-      ${text.trim() ? html`<button class="main">Send</button>` : html`<button type="button" class="mic" aria-label=${english ? 'Add a link or file' : 'Link ya file dein'} onClick=${() => setAdding(true)}><${Clip}/></button><button type="button" class="main mic" aria-label=${english ? 'Speak' : 'Boliye'} onClick=${() => setTalking(true)}><${Mic}/></button><button type="button" onClick=${() => ask(post('next', { as: v.me.id }))}>${english ? 'What’s next?' : 'Aur kuch?'}</button>`}
+      <input aria-label="Ask Aarohi" onFocus=${() => listening(true)} onBlur=${() => listening(false)} placeholder=${v.replyTo ? (english ? `Reply to ${v.replyTo}` : 'Jawaab dein') : v.ui?.ask ?? (english ? 'Ask Aarohi' : 'Poochiye')} value=${text} onInput=${(e) => setText(e.target.value)}/>
+      ${text.trim() ? html`<button class="main">Send</button>` : html`<button type="button" class="mic" aria-label=${english ? 'Add a link or file' : 'Link ya file dein'} onClick=${() => setAdding(true)}><${Clip}/></button><button type="button" class="main mic" aria-label=${english ? 'Speak' : 'Boliye'} onClick=${() => setTalking(true)}><${Mic}/></button><button type="button" onClick=${() => ask(post('next', { as: v.me.id }))}>${v.ui?.next ?? (english ? 'What’s next?' : 'Aur kuch?')}</button>`}
     </form>`}`;
 }
 
@@ -441,7 +442,8 @@ function Login({ ask }) {
     <button class="main">${sent ? 'Log in' : 'Send code'}</button></form>`;
 }
 
-function Phone({ v, two, state, ask }) {
+function Phone({ v, two, state: all, ask }) {
+  const state = { ...all, use: { ...all.use, as: v.me.id, locale: v.locale } };
   const [tab, setTab] = useState('Aarohi');
   const [listening, setListening] = useState(false);
   const [playing, setPlaying] = useState(null);
@@ -458,7 +460,7 @@ function Phone({ v, two, state, ask }) {
     ${!v.me.loggedIn ? html`<${Login} ask=${ask}/>` : html`
       <div class="head"><${Aarohi} mood=${mood}/>
         <div><h2>${state.helper}</h2><p>${v.me.name.split(' ')[0]}’s helper</p><small>${day(v.today, { weekday: 'long', day: 'numeric', month: 'long' })}</small></div>
-        <button aria-label="Change Aarohi’s language" onClick=${() => ask(post('lang', { ...as, lang: v.me.lang === 'en' ? 'hi' : 'en' }))}>${v.me.lang === 'en' ? 'English' : 'Hinglish'}</button></div>
+        <select class="lang" aria-label="Aarohi’s language" value=${v.me.lang} onChange=${(e) => ask(post('lang', { ...as, lang: e.target.value }))}>${Object.entries(state.languages[v.me.lang] ? state.languages : { ...state.languages, [v.me.lang]: v.me.lang }).map(([id, name]) => html`<option value=${id}>${name}</option>`)}</select></div>
       ${v.invitations.map((i) => html`<div class="body" style="flex:none" key=${i.id}><div class="card"><h3>${i.by} invites you to ${i.name}</h3>
         <small>Aarohi will pass on questions from people in this home. What you send, and the main points from it, including about your health, go to the person who asked. You can always say “Abhi nahi”.</small>
         <div class="row"><button class="main grow" onClick=${() => ask(post('respond', { ...as, home: i.id, accept: true }))}>Accept</button><button onClick=${() => ask(post('respond', { ...as, home: i.id, accept: false }))}>No thanks</button></div></div></div>`)}
@@ -551,7 +553,7 @@ function App() {
       <section><div class="caption"><h2>Madhav’s phone</h2></div><${Phone} key=${`m${world.current}`} v=${state.views.madhav} state=${state} ask=${ask}/></section>
       <aside class="guide"><${Steps} title="The story" steps=${STORY[state.demo]} done=${state.story}/><${Steps} title="Aarohi plans it" steps=${AGENT_STORY} done=${state.story}/>${state.demo === '1' && html`<${Steps} title="Legacy Vault" steps=${VAULT_STORY} done=${state.story}/>`}
         <div class="services"><h3>Powered by Sarvam</h3>
-          <label><input type="checkbox" checked=${state.use.mind} disabled=${!state.available} onChange=${(e) => ask(post('use', { mind: e.target.checked }))}/><span>Understanding<br/><small>Sarvam 105B, Vision, Prism and embeddings. ${state.calls.mind} requests${state.calls.failed ? `, ${state.calls.failed} failed` : ''}</small></span></label>
+          <label><input type="checkbox" checked=${state.use.mind} disabled=${!state.available} onChange=${(e) => ask(post('use', { mind: e.target.checked }))}/><span>Understanding<br/><small>Sarvam 105B, Translate, Vision, Prism and embeddings. ${state.calls.mind} requests${state.calls.failed ? `, ${state.calls.failed} failed` : ''}</small></span></label>
           <label><input type="checkbox" checked=${state.use.voice} disabled=${!state.available} onChange=${(e) => ask(post('use', { voice: e.target.checked }))}/><span>Voice<br/><small>Saaras listens, Bulbul speaks. ${state.calls.voice} requests</small></span></label>
           <small>Switched off, simple rules and the browser’s own voice take over. Chrome then sends recordings to Google.</small></div></aside>
       <section><div class="caption"><div class="people">${people.map((p) => html`<button aria-pressed=${p.id === other} onClick=${() => setOther(p.id)}>${p.name}${p.relation ? `, ${p.relation}` : ''}${p.id !== other && p.count > (seen[p.id] ?? 0) && html`<span class="dot" title="New"></span>`}</button>`)}</div></div>

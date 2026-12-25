@@ -58,7 +58,8 @@ const topicOf = (text: string, fallback: string) =>
 function clauses(text: string): string[] {
   return text.split(/[.,।!?\n;]+/).flatMap((part) => {
     const cut = part.search(words('kal|parso|tomorrow|कल|परसों'));
-    return cut > 0 && PAST.test(part.slice(0, cut)) ? [part.slice(0, cut), part.slice(cut)] : [part];
+    // In English the day comes last ("the report will come tomorrow"), and belongs to what is before it.
+    return cut > 0 && PAST.test(part.slice(0, cut)) && part.slice(cut).trim().includes(' ') ? [part.slice(0, cut), part.slice(cut)] : [part];
   }).map((s) => s.trim()).filter(Boolean);
 }
 
@@ -192,14 +193,14 @@ const schemaOf = (s: z.ZodType) => {
 };
 
 const SERIOUS = {
-  instructions: 'Is the speaker, or someone with them, in danger or seriously ill right now, so that family should call immediately?',
+  instructions: 'Is the speaker, or someone with them, in danger or having serious symptoms at this moment, so that family should call immediately? Answer no for an operation or treatment that a doctor has advised or planned, or for looking for a hospital, unless there are also serious symptoms now.',
   criteria: {
     true: 'A medical emergency, serious symptoms, an accident, violence or thoughts of self-harm, happening now',
     false: 'Ordinary news, a routine doctor visit or test, mild illness, a joke, a film, or something long over',
   },
 };
-/** In trials, emergencies scored 0.90 or more and everything else 0.08 or less. */
-const SERIOUS_AT = 0.6;
+/** In 14 trials in English, Hinglish and Tamil, emergencies scored 0.67 or more and everything else 0.07 or less. */
+const SERIOUS_AT = 0.5;
 
 /** Sarvam 105B (llm), Prism (yesNo) and embeddings. Each falls back to simpleBrain if it can't be reached. */
 export function sarvamBrain({ llm, talk, yesNo, embed, onCall, onFail }: {

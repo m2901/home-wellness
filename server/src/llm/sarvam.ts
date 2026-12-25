@@ -7,7 +7,7 @@ async function post(path: string, body: unknown, opts: Options): Promise<any> {
   let res: Response;
   let text: string;
   try {
-    res = await (opts.fetch ?? fetch)(API + path, {
+    res = await (opts.fetch ?? fetch)(path.startsWith('https:') ? path : API + path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'api-subscription-key': opts.apiKey },
       body: JSON.stringify(body),
@@ -30,6 +30,22 @@ async function post(path: string, body: unknown, opts: Options): Promise<any> {
   }
 }
 const unreadable = () => new LlmError('Sarvam sent an incomplete or unreadable reply', { retryable: true });
+
+/** Sarvam Translate, in everyday words. English words people really use stay in English. */
+export function createSarvamTranslate(opts: Options) {
+  return async (text: string, from: string, to: string): Promise<string> => {
+    const ask = () => post('https://api.sarvam.ai/translate', {
+      input: text, source_language_code: from, target_language_code: to, model: 'mayura:v1', mode: 'modern-colloquial', speaker_gender: 'Female',
+    }, { timeoutMs: 10_000, ...opts });
+    const reply = await ask().catch(async (why) => {
+      if (!(why instanceof LlmError) || !why.retryable) throw why;
+      await new Promise((go) => setTimeout(go, Math.min(why.retryAfterMs ?? 500, 3000)));
+      return ask();
+    });
+    if (typeof reply?.translated_text !== 'string' || !reply.translated_text.trim()) throw unreadable();
+    return reply.translated_text.trim();
+  };
+}
 
 /** Sarvam 105B, answering in JSON that matches a schema. */
 export function createSarvamLlm(opts: Options & { model?: 'sarvam-105b' | 'sarvam-105b-conversations' }): Llm {
