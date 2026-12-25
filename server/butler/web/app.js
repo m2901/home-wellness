@@ -302,6 +302,131 @@ function Tracks({ v, ask, use, repeats, listening }) {
   </div>`;
 }
 
+const SAMPLE = `SAMPLE DOCUMENT, NOT A REAL POLICY
+Life Insurance Policy
+Insurer: LIC
+Policy number: 000-SAMPLE-4417
+Policy holder: Suresh Sharma
+Nominee: Seema Sharma
+Agent: R. K. Gupta, Rohini branch`;
+const EMPTY = { group: 'bank', name: '', institution: '', reference: '', nominee: '', where: '', contact: '', note: '' };
+
+function Entries({ entries, groups, labels, who, edit, remove }) {
+  return Object.entries(groups).map(([group, title]) => [title, entries.filter((e) => e.group === group)]).filter(([, list]) => list.length).map(([title, list]) => html`<div class="card" key=${title}><h3>${title}</h3>
+    ${list.map((e) => html`<div class="entry" key=${e.id}>${e.name && html`<b>${e.name}${e.institution ? `, ${e.institution}` : ''}</b>`}
+      ${e.kind === 'instruction' ? html`<p>“${e.note}”</p>` : html`<dl>${['reference', 'nominee', 'where', 'contact', 'note'].filter((f) => e[f]).map((f) => html`<dt>${labels[f]}</dt><dd>${e[f]}</dd>`)}</dl>`}
+      ${e.file ? html`<a class="link" href=${`/api/file/${e.file.id}?as=${who}`}>${e.file.name}</a>` : e.hasFile && html`<small>There is a document. Ask for access to open it.</small>`}
+      ${!!e.missing?.length && html`<p class="missing">Missing: ${e.missing.map((f) => labels[f].toLowerCase()).join(', ')}</p>`}
+      ${edit && html`<div class="row"><button class="plain" aria-label=${`Edit ${e.name || e.note}`} onClick=${() => edit(e)}>${e.missing?.length ? 'Fill in' : 'Edit'}</button><button class="plain" aria-label=${`Remove ${e.name || e.note}`} onClick=${() => confirm(`Remove “${e.name || e.note}” from your Vault?`) && remove(e)}>Remove</button></div>`}
+    </div>`)}</div>`);
+}
+
+function VaultForm({ start, groups, labels, submit, cancel }) {
+  const [f, setF] = useState(start);
+  const [error, setError] = useState('');
+  const field = (name) => ({ value: f[name], onInput: (e) => setF({ ...f, [name]: e.target.value }) });
+  const note = f.kind === 'instruction';
+  return html`<form class="card" onSubmit=${(e) => { e.preventDefault(); submit(f).catch((x) => setError(x.message)); }}>
+    ${f.read && html`<p><b>Please check this before saving.</b> I may have misread something.</p>`}
+    ${note ? html`<label>Instruction<textarea ...${field('note')} placeholder="Contact my CA for tax matters."></textarea></label>` : html`
+      <label>${labels.name}<input ...${field('name')} placeholder="Savings account"/></label>
+      <label>Group<select ...${field('group')}>${Object.entries(groups).map(([id, t]) => html`<option value=${id}>${t}</option>`)}</select></label>
+      ${['institution', 'reference', 'nominee', 'where', 'contact'].map((k) => html`<label>${labels[k]}<input ...${field(k)} placeholder=${{ where: 'Bank locker', contact: 'Name and phone number' }[k] ?? ''}/></label>`)}
+      <label>${labels.note} (optional)<textarea ...${field('note')}></textarea></label>
+      <small>No passwords or PINs. For bank accounts I keep only the last 4 digits.</small>`}
+    ${error && html`<p class="error" role="alert">${error}</p>`}
+    <div class="row"><button class="main grow">Save</button><button type="button" class="plain" onClick=${() => cancel(f)}>Cancel</button></div></form>`;
+}
+
+function ShareVault({ v, person, groups, submit, cancel }) {
+  const old = v.vault.contacts.find((c) => c.id === person.id);
+  const [chosen, setChosen] = useState(old?.groups ?? []);
+  const [files, setFiles] = useState(old?.files ?? false);
+  const [error, setError] = useState('');
+  const seen = v.vault.entries.filter((e) => chosen.includes(e.group));
+  return html`<form class="card checks" onSubmit=${(e) => { e.preventDefault(); submit({ to: person.id, groups: chosen, files }).catch((x) => setError(x.message)); }}>
+    <h3>What can ${person.name.split(' ')[0]} see?</h3>
+    ${Object.entries(groups).map(([id, t]) => html`<label><input type="checkbox" checked=${chosen.includes(id)} onChange=${(e) => setChosen(e.target.checked ? [...chosen, id] : chosen.filter((g) => g !== id))}/>${t} (${v.vault.entries.filter((e) => e.group === id).length})</label>`)}
+    <label><input type="checkbox" checked=${files} onChange=${(e) => setFiles(e.target.checked)}/>Can also open the documents</label>
+    <p><b>${seen.length ? 'They will see:' : 'They will see nothing yet.'}</b> ${seen.map((e) => e.name || `“${e.note}”`).join(', ')}</p>
+    <small>Anything you add to these groups later is included too. You can take this back at any time.</small>
+    ${error && html`<p class="error" role="alert">${error}</p>`}
+    <div class="row"><button class="main grow">${old ? 'Save access' : 'Share'}</button><button type="button" class="plain" onClick=${cancel}>Cancel</button></div></form>`;
+}
+
+/** The Legacy Vault: important records, who may see them, and who did. */
+function Vault({ v, ask, state, listening }) {
+  const [mode, setMode] = useState('home');
+  const [form, setForm] = useState(null);
+  const [person, setPerson] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const top = useRef(null);
+  const { vault } = v;
+  const [groups, labels] = [state.vaultGroups, state.vaultLabels];
+  const as = { as: v.me.id };
+  const family = [...new Map(v.homes.flatMap((h) => h.members).filter((m) => m.status === 'accepted' && m.id !== v.me.id).map((m) => [m.id, m])).values()];
+  const go = (m) => { setError(''); setMode(m); };
+  useEffect(() => { if (top.current) top.current.scrollTop = 0; }, [mode]);
+  const draft = async (body) => {
+    const res = await fetch('/api/vault-draft', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...as, ...body }) });
+    const reply = await res.json();
+    if (!res.ok) throw new Error(reply.error);
+    return reply;
+  };
+  async function upload(file, read) {
+    if (!file) return;
+    setBusy(true); setError('');
+    let id;
+    try {
+      const res = await fetch(`/api/file?as=${v.me.id}&name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
+      const reply = await res.json();
+      if (!res.ok) throw new Error(reply.error);
+      id = reply.id;
+      const found = read ? await draft({ file: id }) : { ...EMPTY, name: file.name.replace(/\.\w+$/, ''), group: 'other' };
+      setForm({ ...EMPTY, ...found, file: id, read }); setMode('form');
+    } catch (e) {
+      if (id) post('vaultDrop', { ...as, file: id }).catch(() => {});
+      setError(e.message);
+    }
+    setBusy(false);
+  }
+  const [readIt, setReadIt] = useState(true);
+  const back = html`<button class="plain back" onClick=${() => go('home')}>Back</button>`;
+  const shared = vault.shared.find((s) => s.id === person && s.entries);
+  if (mode === 'shared') return html`<div class="body" ref=${top}><button class="plain back" onClick=${() => { ask(post('vaultClose', { ...as, owner: person })); go('home'); }}>Close</button>
+    ${shared ? html`<h2>${shared.name}’s Legacy Summary</h2><p class="overview">${shared.overview}</p><${Entries} entries=${shared.entries} groups=${groups} labels=${labels} who=${v.me.id}/><small>Only what ${shared.name} chose to share. It is a guide, not a will or legal advice. ${shared.name} can see when you open it.</small>` : html`<p>This is no longer shared with you.</p>`}</div>`;
+  return html`<div class="body" ref=${top}>
+    ${mode === 'home' && html`<h2>Vault</h2><p>What your family would need to know: what you have, where it is, and whom to contact.</p>
+      ${vault.shared.map((s) => html`<div class="card" key=${s.id}><div class="person"><span class="face">${s.name[0]}</span><div><b>${s.name}’s Legacy Summary</b><br/><small>Shared with you</small></div><button class="main" aria-label=${`Open ${s.name}’s Legacy Summary`} onClick=${() => ask(post('vaultOpen', { ...as, owner: s.id })).then((ok) => { if (ok) { setPerson(s.id); go('shared'); } })}>Open</button></div></div>`)}
+      <button class="main" onClick=${() => go('add')}>Add something</button>
+      ${!!vault.entries.length && html`<button onClick=${() => { ask(post('vaultSummary', as)); go('summary'); }}>Generate Legacy Summary</button>`}
+      <${Entries} entries=${vault.entries} groups=${groups} labels=${labels} who=${v.me.id} edit=${(e) => { setForm(e); go('form'); }} remove=${(e) => ask(post('vaultRemove', { ...as, id: e.id }))}/>
+      <h3>Legacy contacts</h3>
+      ${!family.length && html`<p>Add your family in the Family tab first.</p>`}
+      ${family.map((m) => { const c = vault.contacts.find((x) => x.id === m.id); return html`<div class="card" key=${m.id}><div class="person"><span class="face">${m.name[0]}</span><div><b>${m.name}</b><br/><small>${c ? `Can see ${c.groups.map((g) => groups[g].toLowerCase()).join(', ')}${c.files ? ', and open documents' : ''}` : 'Can’t see anything'}</small></div></div>
+        <div class="row"><button class=${c ? '' : 'main'} aria-label=${`${c ? 'Change access for' : 'Give access to'} ${m.name}`} onClick=${() => { setPerson(m.id); go('share'); }}>${c ? 'Change' : 'Give access'}</button>${c && html`<button class="plain" aria-label=${`Remove access for ${m.name}`} onClick=${() => ask(post('vaultRevoke', { ...as, to: m.id }))}>Remove access</button>`}</div></div>`; })}
+      ${!!vault.history.length && html`<details><summary>History</summary>${vault.history.map((h) => html`<p>${h.text}<br/><small>${day(h.day)}, ${h.time}</small></p>`)}</details>`}`}
+    ${mode === 'add' && html`${back}<h2>Add something</h2>
+      <div class="card"><h3>A document</h3>${busy ? html`<p role="status">Reading it…</p>` : html`<div class="checks"><label><input type="checkbox" checked=${readIt} onChange=${(e) => setReadIt(e.target.checked)}/>Let Aarohi read it and fill in the details</label></div>
+        <small>To be read, it goes to Sarvam, which can keep it for up to 8 days. Untick this to only store it. This is a demo, so please don’t add real papers.</small>
+        <label>Photo, PDF or Word file<input type="file" accept=${state.fileTypes} onChange=${(e) => upload(e.target.files[0], readIt)}/></label>
+        <button onClick=${() => upload(new File([SAMPLE], 'Sample life insurance policy.txt'), true)}>Use a sample policy</button>`}</div>
+      ${error && html`<p class="error" role="alert">${error}</p>`}
+      <button class="main speak" disabled=${busy} onClick=${() => go('tell')}><${Mic}/>Tell me about it</button>
+      <button disabled=${busy} onClick=${() => { setForm(EMPTY); go('form'); }}>Type the details</button>
+      <button disabled=${busy} onClick=${() => { setForm({ ...EMPTY, kind: 'instruction', group: '' }); go('form'); }}>Add an instruction</button>`}
+    ${mode === 'tell' && html`${back}<h2>Tell me about it</h2><p>For example: “My life insurance policy is with LIC. The papers are in the bank locker.”</p>
+      <${Composer} voice listening=${listening} use=${state.use} action="Next" sample="My life insurance policy is with LIC. The papers are in the bank locker." submit=${async ({ text }) => { if (!text) throw new Error('I couldn’t make out any words. Type them instead.'); setForm({ ...EMPTY, ...(await draft({ text })), read: true }); go('form'); }} cancel=${() => go('add')}/>`}
+    ${mode === 'form' && html`<h2>${form.kind === 'instruction' ? 'Instruction' : 'Details'}</h2><${VaultForm} start=${form} groups=${groups} labels=${labels} submit=${({ read, missing, file, ...f }) => post('vaultSave', { ...as, ...f, ...(typeof file === 'string' ? { file } : {}) }).then(() => go('home'))}
+      cancel=${(f) => { if (typeof f.file === 'string') post('vaultDrop', { ...as, file: f.file }).catch(() => {}); go('home'); }}/>`}
+    ${mode === 'share' && html`<h2>Legacy contact</h2><${ShareVault} v=${v} person=${family.find((m) => m.id === person)} groups=${groups} submit=${(x) => post('vaultShare', { ...as, ...x }).then(() => go('home'))} cancel=${() => go('home')}/>`}
+    ${mode === 'summary' && html`${back}<h2>Your Legacy Summary</h2><p class="overview">${vault.overview}</p><${Entries} entries=${vault.entries} groups=${groups} labels=${labels} who=${v.me.id}/>
+      <small>Only you can see this until you give someone access. It is a guide, not a will or legal advice.</small>
+      ${family.map((m) => html`<button key=${m.id} class="main" onClick=${() => { setPerson(m.id); go('share'); }}>Share with ${m.name.split(' ')[0]}</button>`)}`}
+  </div>`;
+}
+
 function Login({ ask }) {
   const [f, setF] = useState({ name: 'Madhav', phone: '98000 00001', code: '' });
   const [sent, setSent] = useState(false);
@@ -338,7 +463,8 @@ function Phone({ v, two, state, ask }) {
       ${tab === 'Family' && html`<${Family} v=${v} relations=${state.relations} ask=${ask} go=${setTab}/>`}
       ${tab === 'Notes' && html`<${Notes} v=${v} ask=${ask}/>`}
       ${tab === 'Tracks' && html`<${Tracks} v=${v} ask=${ask} use=${state.use} repeats=${state.repeats} listening=${setListening}/>`}
-      <nav class="tabs">${['Aarohi', 'Family', 'Notes', 'Tracks'].map((t) => html`<button aria-current=${t === tab ? 'page' : null} onClick=${() => setTab(t)}>${t}</button>`)}</nav>`}
+      ${tab === 'Vault' && html`<${Vault} v=${v} ask=${ask} state=${state} listening=${setListening}/>`}
+      <nav class="tabs">${['Aarohi', 'Family', 'Notes', 'Tracks', 'Vault'].map((t) => html`<button aria-current=${t === tab ? 'page' : null} onClick=${() => setTab(t)}>${t}</button>`)}</nav>`}
     ${v.call && html`<div class="calling"><span class="face">${v.call.name[0]}</span><h2>${v.call.name}</h2>
       <p>${v.call.state === 'connected' ? 'On the call (pretend: there is no sound)' : v.call.mine ? 'Calling…' : 'is calling you'}</p>
       <div class="row">${v.call.state === 'ringing' && !v.call.mine && html`<button onClick=${() => ask(post('call', { ...as, do: 'accept' }))}>Answer</button>`}
@@ -352,6 +478,15 @@ const STORY = [
   ['todo', 'Aarohi brings up what still has to be done'], ['read', 'Madhav adds a link or a screenshot of hospitals', 'With the paperclip on his phone.'],
   ['shared', 'He approves, and Papa gets the top 3'], ['chosen', 'Papa picks one'], ['nextDay', 'Next day', 'Press the button at the top.'],
 ];
+
+const VAULT_STORY = [
+  ['vaultAdd', 'Papa adds something important', 'In the Vault tab on his phone. There’s a sample policy to try.'], ['vaultNote', 'Adds an instruction', 'Try: Contact my CA for tax matters.'],
+  ['vaultSummary', 'Aarohi puts together the Legacy Summary'], ['vaultShare', 'Papa chooses what Madhav can see'], ['vaultOpen', 'Madhav opens it', 'In the Vault tab on his phone.'],
+];
+function Steps({ title, steps, done }) {
+  const now = steps.find(([id]) => !done.includes(id))?.[0];
+  return html`<div><h2>${title}</h2><ol>${steps.map(([id, text, hint]) => html`<li class=${done.includes(id) ? 'done' : id === now ? 'now' : ''}><span>${text}${id === now && hint && html`<small>${hint}</small>`}</span></li>`)}</ol></div>`;
+}
 
 function App() {
   const [state, setState] = useState(null);
@@ -386,7 +521,6 @@ function App() {
   if (!state) return html`<p style="padding:24px">Loading…</p>`;
   const right = state.views[other];
   const people = state.people.filter((p) => p.id !== 'madhav');
-  const now = STORY.find(([id]) => !state.story.includes(id))?.[0];
   const count = Object.fromEntries(people.map((p) => [p.id, p.count]));
   if (seen[other] !== count[other]) setSeen({ ...seen, [other]: count[other] });
   return html`
@@ -395,7 +529,7 @@ function App() {
       <button class="main" onClick=${() => { stop(); ask(post('nextDay')); }}>Next day</button><button onClick=${() => { stop(); world.current++; setSeen({}); ask(post('reset')); }}>Start over</button></header>
     <main class="stage">
       <section><div class="caption"><h2>Madhav’s phone</h2></div><${Phone} key=${`m${world.current}`} v=${state.views.madhav} state=${state} ask=${ask}/></section>
-      <aside class="guide"><div><h2>The story</h2><ol>${STORY.map(([id, text, hint]) => html`<li class=${state.story.includes(id) ? 'done' : id === now ? 'now' : ''}><span>${text}${id === now && hint && html`<small>${hint}</small>`}</span></li>`)}</ol></div>
+      <aside class="guide"><${Steps} title="The story" steps=${STORY} done=${state.story}/><${Steps} title="Legacy Vault" steps=${VAULT_STORY} done=${state.story}/>
         <div class="services"><h3>Powered by Sarvam</h3>
           <label><input type="checkbox" checked=${state.use.mind} disabled=${!state.available} onChange=${(e) => ask(post('use', { mind: e.target.checked }))}/><span>Understanding<br/><small>Sarvam 105B, Vision, Prism and embeddings. ${state.calls.mind} requests${state.calls.failed ? `, ${state.calls.failed} failed` : ''}</small></span></label>
           <label><input type="checkbox" checked=${state.use.voice} disabled=${!state.available} onChange=${(e) => ask(post('use', { voice: e.target.checked }))}/><span>Voice<br/><small>Saaras listens, Bulbul speaks. ${state.calls.voice} requests</small></span></label>

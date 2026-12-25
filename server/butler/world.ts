@@ -6,8 +6,10 @@ import { addDays, daysBetween, isDay, isRepeat, nextRepeat, nextYearly, REPEATS,
 import type { Doc, Hit, Memory } from './memory.ts';
 import { isTopic, OPERATION, SAMPLE_ANSWERS, TOPIC_WORDS, TOPICS, UNWELL, type Question } from './topics.ts';
 import { draftTrack } from './tracks.ts';
+import { createVault, hasSecret, VaultProblem, type Entry } from './vault.ts';
 import { words } from './words.ts';
 
+export { VaultProblem };
 export class Problem extends Error {}
 
 type Gender = 'male' | 'female' | '';
@@ -138,6 +140,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
   }
   const connected = (a: string) => [...new Set(homes.filter((h) => h.members.some((m) => m.id === a && m.status === 'accepted'))
     .flatMap((h) => h.members.filter((m) => m.status === 'accepted' && m.id !== a).map((m) => m.id)))];
+  const vault = createVault({ today: () => today, name: first, connected });
   function mustKnow(a: string, b: string) {
     if (!connected(a).includes(b)) throw new Problem('You can only reach people who have joined your home.');
   }
@@ -404,6 +407,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
       ...memories.filter((m) => m.owner === who).map((m) => ({ id: m.id, owner: who, about: m.about, text: `${m.about === who ? '' : `${first(m.about)}: `}${t(who, m.en, m.hi)}${m.todo ? (m.todo.done ? ' (done)' : ' (still to do)') : ''}`, source: m.source, day: m.day })),
       ...events(who).map((e) => ({ id: `${e.kind}:${e.id}`, owner: who, about: e.id, text: `${first(e.id)}’s ${e.kind} is on ${showDay(e.day)}`, source: 'Family dates', day: null })),
       ...tracks.filter((s) => s.owner === who && s.next).map((s) => ({ id: s.id, owner: who, about: s.who ?? who, text: `${s.who ? `Ask ${first(s.who)} about ${s.name}` : s.name}: ${showDay(s.next!)}`, source: 'Tracks', day: null })),
+      ...vault.docs(who).map((d) => ({ id: d.id, owner: who, about: d.from, text: `${d.from === who ? '' : `${first(d.from)}: `}${d.text}`, source: `${d.from === who ? 'Your' : `${first(d.from)}’s`} Vault, ${d.group}`, day: null })),
     ];
     return all.map((d) => {
       const type = relation(who, d.about)?.type;
@@ -509,6 +513,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
     });
     if (answer) {
       story.add('ask');
+      vault.logAnswer(who, answer.used.map((h) => h.id));
       push(who, { kind: 'text', text: answer.text, sources: answer.used.map((h) => ({ text: h.text, source: h.source, day: h.day })) });
     } else if (to) {
       offerContact(who, to, t(who, `I don’t know that yet. Do you want to ask ${called(who, to)}?`, `Yeh mujhe abhi nahi pata. ${first(to)} se poochein?`), { topic: 'custom', about: 'something', question: { id: 'custom', text } });
@@ -893,6 +898,34 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
       lookAt('suresh');
     },
     ownsAudio: (who: string, audio: string) => feeds.get(who)?.some((i) => i.audio === audio) ?? false,
+    // The Legacy Vault. Everyone has their own.
+    vaultDraft(who: string, input: { text: string; title: string }) {
+      person(who);
+      if (hasSecret(input.text) && !input.title) throw new Problem('Please leave out passwords, PINs and OTPs. You can say where they are kept instead.');
+      return opts.brain().organise(input);
+    },
+    vaultSave(who: string, input: Record<string, unknown>, file: Entry['file']) {
+      vault.save(person(who).id, input, file);
+      story.add('vaultAdd');
+      if (input.kind === 'instruction') story.add('vaultNote');
+    },
+    vaultRemove: (who: string, id: unknown) => vault.remove(who, id),
+    vaultSummary() { story.add('vaultSummary'); },
+    /** Only its owner can share it, one person at a time. */
+    vaultShare(who: string, to: unknown, groups: unknown, files: unknown) {
+      const other = person(to).id;
+      const isNew = vault.share(who, other, groups, files);
+      if (isNew) {
+        push(other, { kind: 'text', text: t(other, `${first(who)} has shared some important information with you, in case you need it one day. It’s in the Vault tab.`, `${first(who)} ne kuch zaroori jaankari aapke saath share ki hai, taaki zaroorat par kaam aaye. Vault tab mein dekhiye.`) });
+        lookAt(other);
+      }
+      story.add('vaultShare');
+    },
+    vaultRevoke: (who: string, to: unknown) => vault.revoke(who, person(to).id),
+    vaultOpen(who: string, owner: unknown) { vault.open(who, person(owner).id); story.add('vaultOpen'); },
+    vaultClose: (who: string, owner: unknown) => vault.close(who, person(owner).id),
+    openVaultFile: vault.openFile,
+    usesFile: (file: string) => vault.usesFile(file) || [...feeds.values()].some((feed) => feed.some((i) => i.file?.id === file)),
     ownsFile: (who: string, file: string) => feeds.get(who)?.some((i) => i.file?.id === file) ?? false,
     item: (who: string, id: string) => feeds.get(who)?.find((i) => i.id === id),
     overview: () => ({ today, helper: HELPER, focus, story: [...story], people: cast.map(([id]) => ({ id, name: first(id), relation: relation('madhav', id)?.type ?? null, count: feeds.get(id)!.length })) }),
@@ -914,6 +947,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain; /** Who besi
         memories: memories.filter((m) => m.owner === who).map((m) => ({ id: m.id, about: m.about, name: m.about === who ? 'You' : first(m.about), text: t(who, m.en, m.hi), source: m.source, day: m.day, due: m.due?.day ?? null, todo: m.todo ? (m.todo.done ? 'done' : 'open') : null })),
         tracks: tracks.filter((s) => s.owner === who).map((s) => ({ ...s, whoName: s.who && first(s.who) })),
         upcoming: upcoming(who),
+        vault: vault.view(who),
         contacts: cast.filter(([id]) => id !== who && id !== 'madhav').map(([id, name, phone]) => ({ id, name, phone })),
         call: ongoing ? { state: ongoing.state, mine: ongoing.from === who, name: first(ongoing.from === who ? ongoing.to : ongoing.from) } : null,
         thinking: (thinking.get(who) ?? 0) > 0,

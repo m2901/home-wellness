@@ -15,6 +15,7 @@ import type { Audio } from '../src/voice/voice.ts';
 import { sarvamBrain, simpleBrain } from './brain.ts';
 import { REPEATS } from './dates.ts';
 import { CannotRead, pageText, readPage, type Page } from './fetch-page.ts';
+import { FIELDS, GROUPS, LABELS, VaultProblem } from './vault.ts';
 import { createWorld, Problem, RELATIONS, type Source } from './world.ts';
 
 const { SARVAM_API_KEY, SARVAM_SPEAKER, BUTLER_FREE } = process.env;
@@ -41,7 +42,14 @@ const stt = SARVAM_API_KEY ? createSarvamStt({ apiKey: SARVAM_API_KEY }) : null;
 const tts = SARVAM_API_KEY ? createSarvamTts({ apiKey: SARVAM_API_KEY, speaker: SARVAM_SPEAKER }) : null;
 
 const docs = SARVAM_API_KEY ? createSarvamDocs({ apiKey: SARVAM_API_KEY }) : null;
-const files = new Map<string, { data: Uint8Array; name: string; mimeType: string }>();
+const files = new Map<string, { data: Uint8Array; name: string; mimeType: string; by: string }>();
+/** Forgets a file that nothing points to any more. */
+const tidy = (id: unknown) => { if (typeof id === 'string' && !world.usesFile(id)) files.delete(id); };
+const ownFile = (who: string, id: unknown) => {
+  const file = files.get(String(id));
+  if (!file || file.by !== who) throw new Problem('That file is gone. Please add it again.');
+  return { id: String(id), name: file.name };
+};
 /** By content, so the same file is never paid for twice. */
 const documents = new Map<string, Promise<string>>();
 async function read(source: Source): Promise<Page> {
@@ -91,14 +99,14 @@ app.use(async (c, next) => {
   c.header('Cache-Control', 'no-store');
 });
 app.onError((err, c) => {
-  if (err instanceof Problem) return c.json({ error: err.message }, 400);
+  if (err instanceof Problem || err instanceof VaultProblem || err instanceof CannotRead) return c.json({ error: err.message }, 400);
   console.error(err);
   return c.json({ error: 'Something went wrong. Please try again.' }, 500);
 });
 
 app.get('/api/state', (c) => c.json({
   ...world.overview(), views: Object.fromEntries((c.req.query('for') ?? '').split(',').filter(Boolean).map((id) => [id, world.view(id)])),
-  relations, title: DEMO.title, fileTypes: Object.keys(DOC_TYPES).concat('txt').map((t) => `.${t}`).join(','), repeats: REPEATS, use, calls, available: !!smart,
+  vaultGroups: GROUPS, vaultLabels: LABELS, relations, title: DEMO.title, fileTypes: Object.keys(DOC_TYPES).concat('txt').map((t) => `.${t}`).join(','), repeats: REPEATS, use, calls, available: !!smart,
 }));
 app.get('/api/changes', () => {
   let tell: () => void;
@@ -130,6 +138,19 @@ const actions: Record<string, (who: string, b: Body) => unknown> = {
     if (!b.file && !b.url) throw new Problem('Paste a link or choose a file.');
     return world.attach(who, b.file ? { file: { id, name: files.get(id)!.name } } : { url: String(b.url).trim().slice(0, 2000) }, typeof b.text === 'string' ? b.text : '');
   },
+  vaultSave: (who, b) => world.vaultSave(who, b, b.file && !b.id ? ownFile(who, b.file) : null),
+  vaultRemove: (who, b) => {
+    const file = world.view(who).vault.entries.find((e) => e.id === b.id)?.file;
+    world.vaultRemove(who, b.id);
+    if (file) tidy(file.id);
+  },
+  /** A document that was read but not saved. */
+  vaultDrop: (who, b) => tidy(ownFile(who, b.file).id),
+  vaultSummary: () => world.vaultSummary(),
+  vaultShare: (who, b) => world.vaultShare(who, b.to, b.groups, b.files),
+  vaultRevoke: (who, b) => world.vaultRevoke(who, b.to),
+  vaultOpen: (who, b) => world.vaultOpen(who, b.owner),
+  vaultClose: (who, b) => world.vaultClose(who, b.owner),
   call: (who, b) => world.call(who, String(b.do)),
   contact: (who, b) => world.contact(who, String(b.to)),
   details: (who, b) => world.saveDetails(who, b),
@@ -167,6 +188,23 @@ app.post('/api/draft-track', async (c) => {
   return c.json(world.draft(String(body.as ?? ''), body.text));
 });
 
+/** Reads a paper or a spoken note into a record to check. Saves nothing. */
+app.post('/api/vault-draft', async (c) => {
+  const body = await c.req.json<Body>();
+  const who = String(body.as ?? '');
+  try {
+    if (body.file) {
+      const file = ownFile(who, body.file);
+      const page = await read({ file });
+      return c.json(await world.vaultDraft(who, { text: page.text, title: file.name }));
+    }
+    const text = typeof body.text === 'string' ? body.text.trim().slice(0, 1000) : '';
+    if (!text) throw new Problem('I couldn’t make out any words. Type them instead.');
+    return c.json(await world.vaultDraft(who, { text, title: '' }));
+  } finally {
+    changed();
+  }
+});
 app.post('/api/audio', async (c) => {
   const data = new Uint8Array(await c.req.arrayBuffer());
   if (!data.length || data.length > MAX_AUDIO) throw new Problem('That recording is empty or too long.');
@@ -188,13 +226,15 @@ app.post('/api/file', async (c) => {
   const data = new Uint8Array(await c.req.arrayBuffer());
   if (!data.length || data.length > MAX_FILE) throw new Problem('That file is empty or bigger than 10 MB.');
   const id = randomUUID();
-  files.set(id, { data, name, mimeType });
+  files.set(id, { data, name, mimeType, by: c.req.query('as') ?? '' });
   return c.json({ id });
 });
 app.get('/api/file/:id', (c) => {
   const id = c.req.param('id');
   const file = files.get(id);
-  if (!file || !world.ownsFile(c.req.query('as') ?? '', id)) return c.notFound();
+  const who = c.req.query('as') ?? '';
+  if (!file || !(world.ownsFile(who, id) || world.openVaultFile(who, id))) return c.notFound();
+  changed();
   return new Response(new Uint8Array(file.data), { headers: { 'Content-Type': file.mimeType, 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}` } });
 });
 app.post('/api/transcribe/:id', async (c) => {

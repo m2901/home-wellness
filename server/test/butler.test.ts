@@ -7,6 +7,7 @@ import { dueDay, nextRepeat, nextYearly } from '../butler/dates.ts';
 import { retrieve } from '../butler/memory.ts';
 import { followUps } from '../butler/topics.ts';
 import { draftTrack } from '../butler/tracks.ts';
+import { hasSecret, simpleDraft } from '../butler/vault.ts';
 import { createWorld, type World } from '../butler/world.ts';
 import { LlmError } from '../src/llm/llm.ts';
 import { createSarvamLlm } from '../src/llm/sarvam.ts';
@@ -437,4 +438,66 @@ test('sarvam documents: submit, wait, read the blocks', async () => {
   }) as typeof fetch });
   assert.equal(await read({ data: new Uint8Array([1]), name: 'Papa report.png', mimeType: 'image/png' }), 'Apollo Hospital\nDelhi');
   assert.deepEqual(seen, ['/parse', '/j1/status', '/j1/status', '/j1/results']);
+});
+
+test('vault: records, gaps and secrets', () => {
+  const w = filled();
+  const own = () => w.view('suresh').vault.entries;
+  w.vaultSave('suresh', { name: 'Savings account', institution: 'SBI', reference: '1234 5678 9012', group: 'bank' }, null);
+  assert.equal(own()[0].reference, 'ending 9012');
+  assert.deepEqual(own()[0].missing, ['nominee', 'where']);
+  w.vaultSave('suresh', { ...own()[0], nominee: 'Seema', where: 'Locker' }, null);
+  assert.deepEqual([own().length, own()[0].reference, own()[0].missing], [1, 'ending 9012', []]);
+  w.vaultSave('suresh', { kind: 'instruction', note: 'My property documents are stored in the locker.' }, null);
+  assert.equal(own()[1].group, 'property', 'sorted by itself');
+  assert.throws(() => w.vaultSave('suresh', { name: 'Net banking', note: 'password is sunshine' }, null), /passwords/);
+  assert.throws(() => w.vaultSave('madhav', { id: own()[0].id, name: 'Mine now' }, null), /no longer/);
+  for (const s of ['ATM PIN 4821', 'pin: 4821', 'OTP is 99887']) assert.ok(hasSecret(s), s);
+  for (const s of ['PIN code 110085', 'The password is in the locker', 'Ask my CA']) assert.ok(!hasSecret(s), s);
+  const d = simpleDraft('Life Insurance Policy\nInsurer: LIC\nPolicy number: P-44\nNominee: Seema Sharma', 'x.txt');
+  assert.deepEqual([d.group, d.name, d.institution, d.reference, d.nominee], ['insurance', 'Life insurance policy', 'LIC', 'P-44', 'Seema Sharma']);
+});
+
+test('vault: people see only what they were given, only while they are allowed, and it is logged', async () => {
+  const w = filled();
+  w.vaultSave('suresh', { name: 'Life policy', institution: 'LIC', group: 'insurance', where: 'Godrej almirah' }, { id: 'f1', name: 'policy.pdf' });
+  w.vaultSave('suresh', { name: 'Secret savings', institution: 'SBI', group: 'bank' }, null);
+  const shared = (who: string) => w.view(who).vault.shared;
+  const log = () => w.view('suresh').vault.history.map((h) => h.text).join('\n');
+  assert.deepEqual(shared('madhav'), []);
+  assert.throws(() => w.vaultOpen('madhav', 'suresh'), /no longer/);
+  assert.throws(() => w.vaultShare('suresh', 'madhav', [], false), /at least one/);
+  assert.throws(() => w.vaultShare('suresh', 'rohit', ['bank'], false), /joined/);
+
+  w.vaultShare('suresh', 'madhav', ['insurance'], false);
+  assert.equal(shared('madhav')[0].entries, undefined, 'nothing is shown before it is opened and logged');
+  w.vaultOpen('madhav', 'suresh');
+  assert.deepEqual(shared('madhav')[0].entries!.map((e) => [e.name, e.file, e.hasFile]), [['Life policy', null, true]]);
+  assert.doesNotMatch(JSON.stringify(w.view('madhav')), /Secret savings|SBI/);
+  assert.match(log(), /Madhav opened your Legacy Summary/);
+  assert.equal(w.openVaultFile('madhav', 'f1'), false);
+  w.vaultShare('suresh', 'madhav', ['insurance'], true);
+  assert.equal(w.openVaultFile('madhav', 'f1'), true);
+  assert.match(log(), /Madhav opened the document/);
+  assert.equal(w.openVaultFile('seema', 'f1'), false);
+
+  await w.chat('madhav', 'Papa ki life policy kahan hai?');
+  assert.match(w.view('madhav').feed.at(-1)!.text, /Godrej almirah/);
+  assert.match(log(), /asked Aarohi about “Life policy”/);
+
+  w.vaultRevoke('suresh', 'madhav');
+  assert.deepEqual(shared('madhav'), []);
+  assert.equal(w.openVaultFile('madhav', 'f1'), false);
+  await w.chat('madhav', 'Papa ki life policy ke papers?');
+  assert.doesNotMatch(w.view('madhav').feed.at(-1)!.text, /Godrej/);
+  assert.deepEqual(w.view('madhav').vault.history, [], 'history is the owner’s');
+});
+
+test('vault: a model can’t invent details, and the overview says only what was saved', async () => {
+  const llm = { completeJson: async () => ({ reading: '', group: 'insurance', name: 'Life insurance policy', institution: 'LIC', reference: '999', nominee: 'Seema', where: 'Locker', contact: 'Gupta, Rohini branch' }) };
+  const w = filled(sarvamBrain({ llm, talk: llm, yesNo: async () => 0, embed: async () => [], onCall() {}, onFail() {} }));
+  const d = await w.vaultDraft('suresh', { text: 'LIC policy. Nominee: Seema. Gupta, Rohini branch', title: 'p.pdf' });
+  assert.deepEqual([d.institution, d.nominee, d.reference, d.where], ['LIC', 'Seema', '', '']);
+  w.vaultSave('suresh', d, null);
+  assert.equal(w.view('suresh').vault.overview, '1 record.\nWhat there is: Life insurance policy (LIC).\nPlace not noted yet: Life insurance policy (LIC).\nWhom to contact: Life insurance policy (LIC): Gupta, Rohini branch.');
 });

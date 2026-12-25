@@ -51,6 +51,22 @@ finds the first three on it, asks Madhav, and only then sends them to Papa, who 
 a judgement of quality. Some sites (Google Maps lists, Practo, Justdial) can't be read from a link: add a screenshot. Files go
 to Sarvam, which can keep them for up to 8 days, so don't add real medical papers.
 
+### Legacy Vault
+
+So a family member can see which important accounts and papers exist, where they are and whom to contact. Everyone has a
+**Vault** tab: add records and instructions by typing, speaking or adding a document, generate a Legacy Summary, and choose
+person by person which groups they may see and whether they may open documents.
+
+- Sarvam reads a document into a draft. Its owner checks it before it is saved, and details that aren't in the document are dropped.
+- Code, not a model, writes the summary, so it holds only what was saved. It also lists what is missing.
+- Access is checked each time. Opening a summary or a document, or asking Aarohi about a shared record, is added to the owner's
+  history. Access can be removed at any time.
+- Passwords and PINs are refused. For bank accounts only the last 4 digits are kept.
+- Not included: checking whether someone has died, unlocking by itself, bank links, payments and legal inheritance. The summary
+  isn't a will.
+
+This is a demo without real logins or encryption, so use only made-up papers.
+
 If Sarvam can't be reached, simple rules take over. `npm run butler:free` runs without Sarvam at no cost.
 
 - `butler/world.ts`: everything Aarohi does. The only part that sends anything to anyone.
@@ -60,6 +76,7 @@ If Sarvam can't be reached, simple rules take over. `npm run butler:free` runs w
 - `src/llm/sarvam.ts` and `src/voice/sarvam.ts`: the calls to Sarvam.
 - `butler/fetch-page.ts`: reads public web pages, and refuses addresses on this computer or its network.
 - `src/llm/sarvam-docs.ts`: reads files with Sarvam Vision.
+- `butler/vault.ts`: the Legacy Vault's records, permissions and history.
 - `butler/tracks.ts`: turns a spoken reminder into a person, subject, date and repeat, to check before saving.
 - `butler/topics.ts`: topics and questions. Edit them here.
 
