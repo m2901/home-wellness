@@ -29,6 +29,11 @@ export const OPERATION = words('operation|surgery|admit|ऑपरेशन|ऑ�
 export const TO_DO = words('(?:\\p{L}+n[aei]) (?:hai|hain|he|hoga|hogi|padega|padegi|padenge|parega)|chahiye|need to|have to|has to|must|(?:we|you) should'
   + '|[\\p{L}\\p{M}]+(?:ना|नी|ने) (?:है|हैं|होगा|होगी|पड़ेगा|पड़ेगी|पड़ेंगे|पड़ेगा|पड़ेगी|पड़ेंगे)|चाहिए');
 
+/** Something people are invited to. */
+export const PARTY = words('party|get ?together|celebration|celebrations|पार्टी');
+/** "Do come." An invitation, not something to do. */
+export const COME = words('(?:zaroor|zarur|jaroor) (?:aa|aana|aao|aaiye|aaiyega|aa ?jaana)|(?:must|should|have to|need to|please|do|you) (?:come|join|be there)|(?:be sure|make sure|remember) to come|(?:are|re) invited|ज़रूर आ[\\p{L}\\p{M}]*|जरूर आ[\\p{L}\\p{M}]*');
+
 const DOCTOR = '(?:doctor|doc|dr|hospital|clinic|डॉक्टर|अस्पताल|हॉस्पिटल)';
 const FINE = 'normal|theek|thik|ठीक|नॉर्मल|fine';
 
@@ -89,6 +94,12 @@ export const COUPLE_ANSWERS: Record<string, string> = {
   plan: 'Bahar dinner karte hain, koi achha restaurant dekhna padega',
   'plan.food': 'North Indian ya Italian, bas',
   wish: 'Aapko bhi bahut bahut mubarak ho!',
+};
+
+/** The same, for a friend. */
+export const FRIEND_ANSWERS: Record<string, string> = {
+  wish: 'Thank you yaar! Kal shaam ghar par party hai, zaroor aana',
+  free: 'Haan, milte hain!',
 };
 
 /** Ready-made answers, so the demo can be tried without a microphone. */

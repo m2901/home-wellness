@@ -694,3 +694,31 @@ test('agent: elders are never called by name, and what was shown is what is sent
   await settle();
   assert.match(card(w, 'seema')!.text, /Mummy, birthday par/);
 });
+
+test('demo 3: a friend’s birthday, an invitation, and a reminder on the day', async () => {
+  const w = createWorld({ today: TODAY, brain: () => simpleBrain, family: ['rohit'] });
+  w.fillIn();
+  assert.match(texts(w, 'rohit'), /Janamdin mubarak ho!/);
+  assert.match(card(w, 'madhav')!.text, /is your friend Rohit’s birthday!/);
+  await pick(w, 'madhav', 'butler');
+  await w.chat('rohit', card(w, 'rohit')!.sample!);
+  assert.match(card(w, 'madhav')!.text, /Your friend Rohit has invited you to a party on 26 December/);
+  assert.deepEqual(w.view('madhav').memories.map((m) => [m.text, m.todo]), [['Party on 26 December', null]]);
+  await pick(w, 'madhav', 'message', { text: card(w, 'madhav')!.sample });
+  assert.match(texts(w, 'rohit'), /Party mein zaroor milte hain!/);
+  await w.chat('rohit', card(w, 'rohit')!.sample!);
+  w.nextDay();
+  assert.match(card(w, 'madhav')!.text, /Your friend Rohit’s party is today, 26 December/);
+});
+
+test('an invitation is not a task, and a party that is only news is not an invitation', async () => {
+  const facts = factsFrom('Thank you so much! There is a party at home tomorrow evening, you must come', 'wish', TODAY);
+  assert.deepEqual(facts.map((f) => [f.en, !!f.todo]), [['Party on 26 December', false]]);
+  assert.deepEqual(factsFrom('Thanks yaar! Be sure to come home for the party tomorrow evening', 'wish', TODAY).map((f) => f.en), ['Party on 26 December']);
+  assert.equal(factsFrom('kal office ki party thi', 'day', TODAY).some((f) => f.due), false);
+  const w = createWorld({ today: TODAY, brain: () => simpleBrain, family: ['rohit'] });
+  w.fillIn();
+  await pick(w, 'madhav', 'butler');
+  await w.chat('rohit', 'Shukriya! Kal office ki party hai');
+  assert.doesNotMatch(texts(w, 'madhav'), /invited you/);
+});

@@ -5,7 +5,7 @@ import { dueDay, isDay, isFuture, PAST, showDay, type Day } from './dates.ts';
 import type { Embed, YesNo } from '../src/llm/sarvam.ts';
 import { placeIn } from './places.ts';
 import { retrieve, type Doc, type Hit } from './memory.ts';
-import { followUps, saysDone, TO_DO, TOPIC_WORDS, UNWELL, type Question } from './topics.ts';
+import { COME, followUps, PARTY, saysDone, TO_DO, TOPIC_WORDS, UNWELL, type Question } from './topics.ts';
 import { FIELDS, GROUPS, simpleDraft, type Draft } from './vault.ts';
 import { words } from './words.ts';
 
@@ -39,14 +39,16 @@ export interface Brain {
   isSerious(text: string): Promise<boolean>;
 }
 
-const PATTERNS: { re: RegExp; past?: [string, string]; what?: string; whatHi?: string; question?: Question }[] = [
+const PATTERNS: { re: RegExp; past?: [string, string]; what?: string; whatHi?: string; question?: Question; topic?: string }[] = [
   { re: words('report|रिपोर्ट'), past: ['Got the test report', 'Report mil gayi'], what: 'Test report', whatHi: 'Test ki report',
     question: { id: 'report', text: 'Report aa gayi?', speech: 'रिपोर्ट आ गई?' } },
   { re: words('blood ?test|ब्लड ?टेस्ट'), past: ['Had a blood test', 'Blood test hua'], what: 'Blood test', whatHi: 'Blood test',
     question: { id: 'test', text: 'Blood test ho gaya?', speech: 'ब्लड टेस्ट हो गया?' } },
   { re: words('doctor|doc|dr|hospital|clinic|checkup|डॉक्टर|अस्पताल|हॉस्पिटल'), past: ['Went to the doctor', 'Doctor ke paas jaana hua'], what: 'Doctor’s appointment', whatHi: 'Doctor ka appointment',
     question: { id: 'appointment', text: 'Doctor ke paas jaana hua?', speech: 'डॉक्टर के पास जाना हुआ?' } },
+  { re: PARTY, what: 'Party', whatHi: 'Party', topic: 'social' },
 ];
+const THANKS = /^(?:(?:many|so many|bahut|bahut bahut) )?(?:thank|thanks|dhanyavaad|shukriya|धन्यवाद|शुक्रिया)/i;
 const NORMAL = words('normal|नॉर्मल');
 const WENT = words('gaya|gayi|gaye|gya|gyi|gaya tha|visit|went|गया|गई|गयी|गए');
 const FINE = words('theek|thik|achha|accha|badhiya|fine|good|ठीक|अच्छा|बढ़िया');
@@ -68,11 +70,13 @@ export function factsFrom(text: string, topic: string, today: Day): Fact[] {
   const all = text;
   for (const clause of clauses(text)) {
     const due = dueDay(clause, today);
+    // Politeness is not news.
+    if (!due && clause.split(/\s+/).length <= 6 && (THANKS.test(clause) || COME.test(clause))) continue;
     const pattern = PATTERNS.find((p) => p.re.test(clause));
     if (pattern && due && pattern.what) {
       const blood = pattern.what === 'Test report' && words('blood|ब्लड').test(all);
       const what = blood ? 'Blood test report' : pattern.what;
-      facts.push({ en: `${what} due on ${showDay(due)}`, hi: `${blood ? 'Blood test ki report' : pattern.whatHi}: ${showDay(due)}`, topic: 'health',
+      facts.push({ en: `${what} ${pattern.topic === 'social' ? '' : 'due '}on ${showDay(due)}`, hi: `${blood ? 'Blood test ki report' : pattern.whatHi}: ${showDay(due)}`, topic: pattern.topic ?? 'health',
         due: { day: due, what: what[0].toLowerCase() + what.slice(1), question: pattern.question } });
     } else if (pattern?.past && !isFuture(clause) && PAST.test(clause) && (pattern.what !== 'Doctor’s appointment' || WENT.test(clause))) {
       facts.push({ en: pattern.past[0], hi: pattern.past[1], topic: 'health', due: null });
@@ -276,6 +280,8 @@ Example, on 2026-03-02, last_answer "Bazaar gaya tha, kal gas cylinder aayega": 
           const absolute = (s: string) => s.replace(words('today'), `on ${showDay(input.today)}`).replace(words('aaj'), `${showDay(input.today)} ko`);
           return { en: dated ?? absolute(f.english), hi: dated ?? absolute(f.hinglish || f.english), topic: topicOf(f.english, input.topic), due: due && { ...due, ...(same ? { question: same } : {}) }, todo: f.to_do && !due && ACTION.test(f.english) };
         });
+        // "Do come" is part of the invitation, not news of its own.
+        if (facts.some((f) => f.due && PARTY.test(f.due.what))) facts.splice(0, facts.length, ...facts.filter((f) => f.due || !COME.test(f.en)));
         // It sometimes returns nothing for an answer the rules can read.
         if (!facts.length) facts.push(...simple.facts);
         // Dates are the point of the reminders, so one the rules found is never lost.
@@ -287,7 +293,7 @@ Example, on 2026-03-02, last_answer "Bazaar gaya tha, kal gas cylinder aayega": 
         }
 
         // The same safety net for things to do.
-        if (TO_DO.test(answers.at(-1)!) && !facts.some((f) => f.todo)) {
+        if (TO_DO.test(answers.at(-1)!.replace(COME, '')) && !facts.some((f) => f.todo)) {
           const task = facts.find((f) => !f.due && ACTION.test(f.en));
           if (task) task.todo = true;
         }

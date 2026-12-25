@@ -1,35 +1,24 @@
-# Home
+# Aarohi: call family more
 
-Phone app (iOS and Android) for keeping the people in your life together in shared Homes.
-Family members have a short daily voice chat in Hindi or Hinglish. Their relative sees the news from it, and a
-suggestion to call when something deserves one. The app never places a call by itself.
+Most of us mean to call home more often, and then the day gets away. Aarohi is a helper for each person in a family. She remembers
+birthdays and doctor's visits, asks how everyone is, brings back the answer, and says when it is time to call. Papa can speak Tamil while
+his son reads English.
 
-- `mobile/`: React Native app (Expo SDK 58, TypeScript). Screens are in `mobile/src/app/`.
-- `server/`: API (Hono, SQLite). Rules are in `server/src/app.ts`, tables in `server/src/migrations.ts`.
-- `server/src/conversation/`: conversation engine: database tables, relationships,
-  the question bank, the answer analyser, the question selector,
-  the seriousness evaluator and the Conversation Manager. Edit questions in `questions.ts`, then restart the server.
+She never sends a message or saves a plan without a yes, and she never places a call herself: the point is that you do.
 
-## Run it
+Built for the Sarvam Year-End Hackathon, track "Call Family More".
+
+![Madhav's phone in English and his friend Rohit's in Punjabi, side by side](docs/aarohi.png)
+
+## Try it
 
 Needs Node 24 or newer (`brew install node@24`).
 
 ```sh
-cd server && npm install && npm run dev     # terminal 1, port 4000
-cd mobile && npm install && npm start       # terminal 2
+cd server && npm install
+cp .env.example .env     # then put your SARVAM_API_KEY in it
+npm run butler           # open http://localhost:4300
 ```
-
-Scan the QR code with Expo Go on a phone on the same Wi-Fi, or press `w` for a browser preview.
-To use an API elsewhere, set `EXPO_PUBLIC_API_URL`.
-
-No text messages are sent in development: the login code appears in the app. Anyone who can
-reach the development server can log in as anyone, so keep it on a trusted network. The server
-refuses to start with `NODE_ENV=production` until a real SMS provider is connected.
-
-The app has two tabs. **Today** shows call suggestions, invitations, your chats and news about your people.
-**Homes** is where you add people.
-
-## Aarohi demo
 
 The product idea as a clickable web demo: two phones, each with its own animated helper, Aarohi. In `server/`, run
 `npm run butler` and open http://localhost:4300. Press **Skip setup** to jump past onboarding, and **Next day** to see
@@ -51,6 +40,7 @@ Pick a story at the top:
 
 - **Demo 1, Papa and Mummy**: a doctor's visit, finding a hospital, and the Legacy Vault.
 - **Demo 2, Husband and wife**: planning an anniversary dinner, and noticing when she has had a long day.
+- **Demo 3, A friend's birthday**: a wish, a reply in Punjabi, and a party invitation that Aarohi won't let him forget.
 
 Madhav can add a link or a file, such as a screenshot of nearby hospitals. Aarohi
 finds the first three on it, asks Madhav, and only then sends them to Papa or Priya, who picks one. Paid listings are skipped,
@@ -114,6 +104,39 @@ If Sarvam can't be reached, simple rules take over. `npm run butler:free` runs w
 - `butler/topics.ts`: topics and questions. Edit them here.
 
 It is separate from the mobile app and its database.
+
+## The earlier phone app
+
+Aarohi grew out of this app, which is also in the repository.
+
+Phone app (iOS and Android) for keeping the people in your life together in shared Homes.
+Family members have a short daily voice chat in Hindi or Hinglish. Their relative sees the news from it, and a
+suggestion to call when something deserves one. The app never places a call by itself.
+
+- `mobile/`: React Native app (Expo SDK 58, TypeScript). Screens are in `mobile/src/app/`.
+- `server/`: API (Hono, SQLite). Rules are in `server/src/app.ts`, tables in `server/src/migrations.ts`.
+- `server/src/conversation/`: conversation engine: database tables, relationships,
+  the question bank, the answer analyser, the question selector,
+  the seriousness evaluator and the Conversation Manager. Edit questions in `questions.ts`, then restart the server.
+
+### Run it
+
+Needs Node 24 or newer (`brew install node@24`).
+
+```sh
+cd server && npm install && npm run dev     # terminal 1, port 4000
+cd mobile && npm install && npm start       # terminal 2
+```
+
+Scan the QR code with Expo Go on a phone on the same Wi-Fi, or press `w` for a browser preview.
+To use an API elsewhere, set `EXPO_PUBLIC_API_URL`.
+
+No text messages are sent in development: the login code appears in the app. Anyone who can
+reach the development server can log in as anyone, so keep it on a trusted network. The server
+refuses to start with `NODE_ENV=production` until a real SMS provider is connected.
+
+The app has two tabs. **Today** shows call suggestions, invitations, your chats and news about your people.
+**Homes** is where you add people.
 
 ## See both sides at once
 

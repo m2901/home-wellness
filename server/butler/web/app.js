@@ -490,6 +490,12 @@ const STORY = {
   ['todo', 'Aarohi tells Madhav what to do'], ['read', 'Madhav adds a restaurant link', 'Try zomato.com/ncr/dine-out, or a screenshot.'], ['shared', 'He approves, and Priya gets the top 3'], ['chosen', 'She picks one'],
   ['checkin', 'Madhav asks about her day', 'Close his cards, or press What’s next. Priya can say: Office mein bahut kaam tha, thak gayi hoon.'], ['nextDay', 'Next day', 'Press the button at the top.'], ['event', 'Aarohi reminds him to wish her himself'],
 ],
+3: [
+  ['login', 'Madhav logs in'], ['invite', 'Adds his friend Rohit', 'In the Family tab. Or press Skip setup.'], ['accept', 'Rohit accepts', 'On the right phone.'],
+  ['event', 'Aarohi remembers Rohit’s birthday is today', 'If you set it up yourself, Rohit adds the date.'], ['wished', 'Madhav sends a wish', 'In his own voice, or let Aarohi do it.'],
+  ['reply', 'Rohit answers in Punjabi', 'Press the microphone on his phone, then “Use a sample answer”.'], ['invited', 'Aarohi spots a party invitation'], ['rsvp', 'Madhav answers it'],
+  ['nextDay', 'Next day', 'Press the button at the top.'], ['reminder', 'Aarohi reminds him about the party'],
+],
 };
 
 const VAULT_STORY = [

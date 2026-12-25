@@ -51,9 +51,10 @@ const MONTHS = [
 const FUTURE = words([
   '\\p{L}*(?:ega|egi|enge|engi|aega|aegi|ayega|ayegi|unga|ungi)', '[\\p{L}\\p{M}]*(?:एगा|एगी|ेगा|ेगी|ेंगे|ूँगा|ूंगा|ूँगी|ूंगी)', 'hoga', 'hogi', 'होगा', 'होगी',
   '(?:jaana|jana|aana|ana|milna|lena|karwana|karana) (?:hai|he)', '(?:जाना|आना|मिलना|लेना|करवाना) है', 'bulaya', 'बुलाया', 'will', 'due',
-  'tomorrow', 'next', 'going to', 'remind',
+  'party (?:hai|he|rakhi hai)', 'पार्टी (?:है|रखी है)', 'tomorrow', 'next', 'going to', 'remind',
 ].join('|'));
-export const PAST = words('tha|thi|the|gaya|gayi|gaye|gya|gyi|kiya|karaya|karwaya|kara|hua|hui|aaya|aayi|mila|mili|khaya|khaayi|था|थी|थे|गया|गई|गयी|गए|किया|कराया|करवाया|हुआ|हुई|आया|आई|मिला|मिली|खाया|went|had|did|was|got|done');
+// "gaye the" is past, "the party" is English.
+export const PAST = words('tha|thi|the(?!\\s+\\p{L})|gaya|gayi|gaye|gya|gyi|kiya|karaya|karwaya|kara|hua|hui|aaya|aayi|mila|mili|khaya|khaayi|था|थी|थे|गया|गई|गयी|गए|किया|कराया|करवाया|हुआ|हुई|आया|आई|मिला|मिली|खाया|went|had|did|was|got|done');
 export const isFuture = (text: string) => FUTURE.test(text);
 
 /** The coming day a sentence talks about, or null. "kal" means tomorrow only next to a future verb. */

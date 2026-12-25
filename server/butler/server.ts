@@ -24,10 +24,10 @@ const PORT = Number(process.env.BUTLER_PORT ?? 4300);
 const HOSTS = [`localhost:${PORT}`, `127.0.0.1:${PORT}`];
 const MAX_AUDIO = 5 * 1024 * 1024;
 const MAX_FILE = 10 * 1024 * 1024;
-/** Demo 3 (friends and relatives) comes later. */
-const DEMOS: Record<string, { title: string; family: string[]; relations: string[]; /** Anniversary tomorrow, so there is something to plan. */ anniversary?: true }> = {
+const DEMOS: Record<string, { title: string; family: string[]; relations: string[]; /** Anniversary tomorrow, so there is something to plan. */ anniversary?: true; /** Who speaks another language when setup is skipped. */ speaks?: [string, string] }> = {
   1: { title: 'Papa and Mummy', family: ['suresh', 'seema'], relations: ['Father', 'Mother'] },
   2: { title: 'Husband and wife', family: ['priya'], relations: ['Wife'], anniversary: true },
+  3: { title: 'A friend’s birthday', family: ['rohit'], relations: ['Friend'], speaks: ['rohit', 'pa'] },
 };
 let demo = '1';
 const relations = () => Object.fromEntries(Object.entries(RELATIONS).filter(([name]) => DEMOS[demo].relations.includes(name)));
@@ -182,7 +182,11 @@ const actions: Record<string, (who: string, b: Body) => unknown> = {
   next: (who) => world.whatsNext(who),
   stopTask: (who) => world.stopTask(who),
   nextDay: () => world.nextDay(),
-  fillIn: () => world.fillIn(),
+  fillIn: () => {
+    const { speaks } = DEMOS[demo];
+    if (speaks && translating()) world.setLang(...speaks);
+    world.fillIn();
+  },
   demo: (_, b) => {
     if (!Object.hasOwn(DEMOS, String(b.demo))) throw new Problem('That demo isn’t ready yet.');
     demo = String(b.demo);
