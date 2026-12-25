@@ -1,0 +1,218 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { factsFrom, simpleBrain, smartBrain } from '../butler/brain.ts';
+import { dueDay, nextRepeat, nextYearly } from '../butler/dates.ts';
+import { retrieve } from '../butler/memory.ts';
+import { followUps } from '../butler/topics.ts';
+import { draftTrack } from '../butler/tracks.ts';
+import { createWorld, type World } from '../butler/world.ts';
+import { LlmError } from '../src/llm/llm.ts';
+
+const TODAY = '2026-12-25'; // a Friday
+const DAD_SAYS = 'aj doc k pass gaya tha, blood test kiya kal report aaegi';
+
+const start = (brain = simpleBrain) => createWorld({ today: TODAY, brain: () => brain });
+const filled = (brain = simpleBrain) => { const w = start(brain); w.fillIn(); return w; };
+/** The newest unanswered card. */
+const card = (w: World, who: string) => w.view(who).feed.findLast((i) => i.choices && !i.picked);
+const pick = async (w: World, who: string, choice: string, input = {}) => {
+  const c = card(w, who);
+  assert.ok(c, `${who} has no open card`);
+  await w.act(who, c.id, choice, input);
+};
+const texts = (w: World, who: string) => w.view(who).feed.map((i) => [i.text, ...(i.lines ?? [])].join(' | ')).join('\n');
+
+test('dates: "kal" is tomorrow only with a future verb', () => {
+  assert.equal(dueDay('kal report aaegi', TODAY), '2026-12-26');
+  assert.equal(dueDay('कल रिपोर्ट आएगी', TODAY), '2026-12-26');
+  assert.equal(dueDay('kal bazaar gaya tha', TODAY), null);
+  assert.equal(dueDay('doctor ne ravivar ko phir bulaya hai', TODAY), '2026-12-27');
+  assert.equal(dueDay('doctor ne ravivar ko phir bulaya hai', '2026-12-27'), '2027-01-03');
+  assert.equal(dueDay('exam 5 jan ko hoga', TODAY), '2027-01-05');
+  assert.equal(nextYearly('1996-02-29', '2027-02-01'), '2027-02-28');
+});
+
+test('facts: the answer from the brief gives a visit, a test and a dated report', () => {
+  const facts = factsFrom(DAD_SAYS, 'day', TODAY);
+  assert.deepEqual(facts.map((f) => f.en), ['Went to the doctor', 'Had a blood test', 'Blood test report due on 26 December']);
+  assert.equal(facts[2].due?.what, 'blood test report');
+});
+
+test('follow-ups stay on the subject, skip what is known, and stop', () => {
+  assert.deepEqual(followUps([DAD_SAYS], ['day']).map((q) => q.id), ['doctor.why', 'doctor.said', 'doctor.medicine']);
+  assert.deepEqual(followUps([DAD_SAYS, 'doctor ne kaha bukhar hai'], ['day']).map((q) => q.id), ['doctor.medicine']);
+  assert.deepEqual(followUps([DAD_SAYS, 'bas, aur kuch nahi'], ['day']), []);
+  assert.deepEqual(followUps(['din achha tha'], ['day']), []);
+});
+
+test('retrieval crosses languages and never crosses owners', () => {
+  const doc = (id: string, owner: string, text: string) => ({ id, owner, about: 'suresh', text, source: text, day: TODAY });
+  const docs = [doc('1', 'medha', 'दवाई शुरू की है'), doc('2', 'medha', 'Plaster of the roof is going on'), doc('3', 'priya', 'medicine list')];
+  assert.deepEqual(retrieve(docs, { owner: 'medha', text: 'did he get medicine?' }).map((h) => h.id), ['1']);
+  assert.deepEqual(retrieve(docs, { owner: 'medha', text: 'construction kaisa chal raha hai' }).map((h) => h.id), ['2']);
+  assert.deepEqual(retrieve(docs, { owner: 'medha', text: 'cricket' }), []);
+});
+
+test('onboarding by hand: login, home, invitations, dates', async () => {
+  const w = start();
+  assert.throws(() => w.login('98000 00001', '000000', 'Medha'), /code/);
+  w.login('98000 00001', '123456', 'Medha');
+  const home = w.createHome('medha', 'Sharmas');
+  w.invite('medha', home, 'suresh', 'Father');
+  w.invite('medha', home, 'anil', 'Uncle');
+  assert.throws(() => w.invite('medha', home, 'suresh', 'Father'), /already/);
+  assert.throws(() => w.contact('medha', 'suresh'), /joined/);
+  w.respond('suresh', home, true);
+  w.respond('anil', home, false);
+  assert.match(texts(w, 'medha'), /Your father has joined Sharmas/);
+  await pick(w, 'medha', 'later');
+  assert.match(card(w, 'suresh')!.text, /Aapki birthday aur anniversary/);
+  await assert.rejects(pick(w, 'suresh', 'save', { birthday: '2999-01-01' }), /birthday/);
+  await pick(w, 'suresh', 'save', { birthday: '1958-03-14', anniversary: '' });
+  assert.equal(w.view('medha').me.birthday, null);
+  assert.equal(w.view('suresh').me.birthday, '1958-03-14');
+  assert.match(card(w, 'medha')!.text, /Should I talk to your father and ask about his day/);
+});
+
+test('the whole story from the brief', async () => {
+  const w = filled();
+  assert.match(card(w, 'medha')!.text, /Today, 25 December, is your uncle Anil’s birthday/);
+  assert.match(card(w, 'suresh')!.text, /Aaj, 25 December, Anil ki birthday/, 'the whole home is reminded');
+  await pick(w, 'suresh', 'later');
+  await pick(w, 'medha', 'voice', { text: 'Happy birthday chacha!' });
+  assert.ok(w.view('anil').feed.some((i) => i.from === 'medha' && i.kind === 'voice'));
+  await pick(w, 'anil', 'message', { text: 'Dhanyavaad beta' });
+  assert.match(texts(w, 'medha'), /Dhanyavaad beta/);
+
+  assert.match(card(w, 'medha')!.text, /talk to your father/);
+  await pick(w, 'medha', 'yes');
+  assert.match(card(w, 'suresh')!.text, /^Medha /);
+  assert.deepEqual(card(w, 'suresh')!.choices!.map((c) => c.id), ['call', 'voice', 'message', 'later']);
+  await pick(w, 'suresh', 'voice', { text: DAD_SAYS });
+  assert.ok(w.view('medha').feed.some((i) => i.from === 'suresh' && i.kind === 'voice' && i.text === DAD_SAYS));
+  assert.match(card(w, 'suresh')!.text, /wajah/);
+  await pick(w, 'suresh', 'voice', { text: 'thodi kamzori thi' });
+  assert.match(card(w, 'suresh')!.text, /Doctor ne kya kaha/);
+  await pick(w, 'suresh', 'voice', { text: 'aaram karne ko kaha, bas' });
+
+  assert.equal(card(w, 'suresh'), undefined);
+  for (const who of ['medha', 'suresh']) assert.equal(w.view(who).feed.filter((i) => i.kind === 'summary').length, 1);
+  const topics = card(w, 'medha')!;
+  assert.match(topics.text, /something else/);
+  assert.ok(topics.choices!.some((c) => c.id === 'food'));
+  await pick(w, 'medha', 'food');
+  assert.match(card(w, 'medha')!.text, /call your father, or send a voice message about food/);
+  await pick(w, 'medha', 'later');
+
+  w.addTrack('medha', { who: 'suresh', name: 'construction of my home', date: TODAY, repeat: 'alternate' });
+  assert.match(card(w, 'medha')!.text, /about construction of my home/);
+  await pick(w, 'medha', 'butler');
+  await pick(w, 'suresh', 'message', { text: 'Plaster chal raha hai, bas' });
+  await pick(w, 'medha', 'later');
+
+  await w.chat('medha', 'Papa ki report kab aayegi?');
+  const answer = w.view('medha').feed.at(-1)!;
+  assert.match(answer.text, /26 December/);
+  assert.ok(answer.sources!.some((s) => s.source === DAD_SAYS));
+
+  w.nextDay();
+  const reminder = card(w, 'medha')!;
+  assert.match(reminder.text, /Your father’s blood test report is due today, 26 December/);
+  assert.deepEqual(reminder.choices!.map((c) => c.id), ['call', 'voice', 'message', 'butler', 'later']);
+  assert.match(texts(w, 'suresh'), /aaj, 26 December: blood test report/);
+  await pick(w, 'medha', 'butler');
+  assert.match(card(w, 'suresh')!.text, /Report aa gayi/);
+  await pick(w, 'suresh', 'voice', { text: 'Report aa gayi, sab normal hai' });
+  assert.match(texts(w, 'medha'), /report is normal/);
+
+  w.nextDay();
+  assert.match(texts(w, 'medha').split('\n').at(-1)!, /construction of my home/);
+  // Nobody else learned any of it.
+  for (const who of ['priya', 'seema', 'anil', 'meena']) assert.doesNotMatch(texts(w, who) + JSON.stringify(w.view(who).memories), /blood|doctor/i);
+});
+
+test('danger words stop the questions and ask for a call', async () => {
+  const w = filled();
+  await pick(w, 'suresh', 'later');
+  await pick(w, 'medha', 'later');
+  await pick(w, 'medha', 'yes');
+  await pick(w, 'suresh', 'voice', { text: 'seene mein bahut dard ho raha hai' });
+  assert.equal(card(w, 'suresh'), undefined);
+  assert.match(texts(w, 'suresh'), /112/);
+  assert.match(card(w, 'medha')!.text, /call your father now/);
+  assert.equal(w.view('medha').call, null, 'a call is never placed by itself');
+});
+
+test('cards: once only, own cards only, and never empty', async () => {
+  const w = filled();
+  const c = card(w, 'medha')!;
+  await assert.rejects(w.act('priya', c.id, 'later'), /no longer/);
+  await assert.rejects(w.act('medha', c.id, 'voice', { text: '  ' }), /first/);
+  await assert.rejects(w.act('medha', c.id, 'hack'), /choices/);
+  await w.act('medha', c.id, 'later');
+  await assert.rejects(w.act('medha', c.id, 'later'), /already/);
+});
+
+test('calls ring, and the butler remembers what was said', async () => {
+  const w = filled();
+  await pick(w, 'medha', 'call');
+  assert.deepEqual(w.view('anil').call, { state: 'ringing', mine: false, name: 'Medha' });
+  w.call('anil', 'accept');
+  w.call('medha', 'end');
+  assert.equal(w.view('anil').call, null);
+  await pick(w, 'medha', 'note', { text: 'Kal doctor ke paas jaana hai' });
+  assert.equal(w.view('medha').memories[0].due, '2026-12-26');
+});
+
+test('reminders by chat', async () => {
+  const w = filled();
+  await w.chat('medha', 'Remind me tomorrow to call the bank');
+  assert.match(w.view('medha').feed.at(-1)!.text, /26 December: call the bank/);
+  w.nextDay();
+  assert.match(card(w, 'medha')!.text, /call the bank/);
+});
+
+test('smart brain: health questions come from code, dates survive, failures fall back', async () => {
+  const turns = [{ question: 'Aaj ka din kaisa raha?', answer: DAD_SAYS }];
+  const input = { topic: 'day', about: 'their day', today: TODAY, turns, asked: ['day'], known: [] };
+  let calls = 0, failed = 0;
+  const reply = { facts: [], topic_ended: false, choice: 'invented', own_question: { hinglish: 'Cancer toh nahi?', devanagari: 'x' } };
+  const smart = smartBrain({ completeJson: async () => reply }, () => calls++, () => failed++);
+  const result = await smart.analyse(input);
+  assert.equal(result.next?.id, 'doctor.why');
+  assert.equal(result.facts[0].due?.day, '2026-12-26');
+  const vague = { ...reply, facts: [{ english: 'Tiles will be laid tomorrow', hinglish: 'Kal tiles lagengi', due_date: '2026-12-26', due_what: 'tiles' }] };
+  const dated = await smartBrain({ completeJson: async () => vague }, () => {}, () => {}).analyse(input);
+  assert.equal(dated.facts[0].en, 'Tiles: 26 December');
+  const broken = smartBrain({ completeJson: async () => { throw new LlmError('down', { retryable: true }); } }, () => calls++, () => failed++);
+  assert.deepEqual(await broken.analyse(input), await simpleBrain.analyse(input));
+  assert.deepEqual([calls, failed], [2, 1]);
+});
+
+test('tracks: a voice note becomes a dated reminder', () => {
+  const papa = /papa|पापा/;
+  const read = (text: string, who: RegExp | null = null) => { const d = draftTrack(text, TODAY, who); return [d.name, d.date, d.repeat]; };
+  assert.deepEqual(read('Papa se roz ghar ke construction ke baare mein poochna', papa), ['ghar ke construction', TODAY, 'daily']);
+  assert.deepEqual(read('पापा से हर रविवार दवाई के बारे में पूछना', papa), ['दवाई', '2026-12-27', 'weekly']);
+  assert.deepEqual(read('5 जनवरी को बिजली का बिल भरना याद दिलाना'), ['बिजली का बिल भरना', '2027-01-05', 'once']);
+  assert.deepEqual(read('Remind me on 5 January to pay the electricity bill'), ['pay the electricity bill', '2027-01-05', 'once']);
+  assert.deepEqual(read('Ask papa every day about construction of my home', papa), ['construction of my home', TODAY, 'daily']);
+  assert.equal(nextRepeat('2027-01-31', 'monthly', '2027-01-31'), '2027-02-28');
+  assert.equal(nextRepeat('2027-01-31', 'monthly', '2027-02-28'), '2027-03-31');
+});
+
+test('tracks: dates are required, can be moved, and fire on the day', async () => {
+  const w = filled();
+  const bill = { name: 'pay the bill', repeat: 'once' };
+  assert.throws(() => w.addTrack('medha', { ...bill, date: '' }), /date/);
+  assert.throws(() => w.addTrack('medha', { ...bill, date: '2026-12-24' }), /passed/);
+  w.addTrack('medha', { ...bill, date: '2026-12-30' });
+  const track = w.view('medha').upcoming.find((u) => u.text === 'Pay the bill')!;
+  assert.equal(track.date, '2026-12-30');
+  assert.throws(() => w.moveReminder('priya', track.id, '2026-12-26'), /no longer/);
+  w.moveReminder('medha', track.id, '2026-12-26');
+  w.nextDay();
+  assert.match(card(w, 'medha')!.text, /today, 26 December: pay the bill/);
+  await pick(w, 'medha', 'later');
+  assert.ok(!w.view('medha').upcoming.some((u) => u.id === track.id));
+});

@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conversation playground</title>
+<style>
+  :root { --bg:#F3F6F4; --card:#fff; --ink:#17302A; --muted:#566B64; --line:#D5DFDA; --primary:#1D6650; --tint:#DDECE5; --warn:#FFF1CF; --warn-ink:#6B4A00; --bad:#F9DDD7; --bad-ink:#8A2413; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 system-ui, sans-serif; height:100dvh; display:flex; flex-direction:column }
+  header { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:end; padding:14px 20px; border-bottom:1px solid var(--line) }
+  h1 { font-size:20px; margin:0 auto 0 0; align-self:center }
+  label { font-size:13px; color:var(--muted); display:grid; gap:3px }
+  select, input, button { font:inherit; min-height:42px; border-radius:10px; border:1.5px solid var(--line); background:var(--card); color:var(--ink); padding:0 12px }
+  button { cursor:pointer; font-weight:600; color:var(--primary) }
+  button.main { background:var(--primary); border-color:var(--primary); color:#fff }
+  button:disabled { opacity:.5; cursor:default }
+  :focus-visible { outline:2px solid var(--primary); outline-offset:2px }
+  main { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) }
+  .chat { display:flex; flex-direction:column; min-height:0; border-right:1px solid var(--line) }
+  #log { flex:1; overflow-y:auto; padding:20px; display:flex; flex-direction:column; gap:10px }
+  .msg { max-width:80%; padding:10px 14px; border-radius:16px; overflow-wrap:anywhere }
+  .agent { background:var(--card); align-self:flex-start; border-bottom-left-radius:4px }
+  .me { background:var(--primary); color:#fff; align-self:flex-end; border-bottom-right-radius:4px }
+  .agent button { display:block; min-height:32px; margin-top:8px; padding:0 12px; font-size:14px; border-radius:16px }
+  .notice { max-width:100%; background:var(--card); border-radius:14px; padding:14px 18px } .notice ol { margin:8px 0 14px; padding-left:20px; display:grid; gap:6px } .notice li { background:none; padding:0 }
+  #mic.on { background:#A8321F; border-color:#A8321F; color:#fff }
+  .check { display:flex; align-items:center; gap:8px; min-height:42px } .check input { min-height:0; width:18px; height:18px; accent-color:var(--primary) }
+  .note { align-self:center; color:var(--muted); font-size:14px; text-align:center }
+  .error { color:var(--bad-ink) }
+  #samples { display:flex; gap:8px; flex-wrap:wrap; padding:0 20px 10px }
+  #samples button { font-size:14px; font-weight:400; color:var(--ink); min-height:36px; border-radius:18px; text-align:left }
+  form { display:flex; gap:10px; padding:0 20px 20px }
+  form input { flex:1; min-width:0 }
+  aside { overflow-y:auto; padding:20px }
+  h2 { font-size:16px; margin:22px 0 8px } h2:first-child { margin-top:0 }
+  aside p, aside ul { margin:0 0 8px } ul { padding:0; list-style:none; display:grid; gap:8px }
+  li { background:var(--card); border-radius:10px; padding:10px 12px; overflow-wrap:anywhere }
+  small { color:var(--muted); display:block; font-size:14px }
+  .tag { display:inline-block; background:var(--tint); border-radius:8px; padding:2px 8px; margin:0 4px 4px 0; font-size:14px }
+  .tag.medium { background:var(--warn); color:var(--warn-ink) } .tag.high { background:var(--bad); color:var(--bad-ink) }
+  .call { border-left:5px solid var(--warn-ink) } .call.high { border-color:var(--bad-ink) } .call button { min-height:36px; margin:10px 8px 0 0; font-size:14px }
+  @media (max-width:760px) { body { height:auto } main { grid-template-columns:1fr } .chat { border:0; height:75dvh } }
+</style>
+<header>
+  <h1>Conversation playground</h1>
+  <label>You are the user’s <select id="relationship"></select></label>
+  <label>Questions in <select id="language"><option value="hi-Latn">Hinglish</option><option value="hi">हिन्दी</option></select></label>
+  <label class="check" id="speakRow" hidden><input type="checkbox" id="speak" checked>Play questions aloud</label>
+  <button id="start" class="main">New chat</button>
+  <button id="reset" title="Clears all chats and facts">Forget everything</button>
+</header>
+<main>
+  <section class="chat" aria-label="Chat">
+    <div id="log" role="log" aria-live="polite"></div>
+    <div id="samples"></div>
+    <form id="form"><input id="text" aria-label="Your answer" placeholder="Answer in Hindi, Hinglish or English" maxlength="3000" autocomplete="off"><button type="button" id="mic" hidden>Record</button><button class="main" id="send">Send</button></form>
+  </section>
+  <aside id="side" aria-label="What the engine understood"></aside>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids); return e; };
+const TYPES = ['Mother','Father','Brother','Sister','Grandparent','Spouse','Child','Friend','Relative'];
+$('relationship').append(...TYPES.map((t) => new Option(t)));
+const SAMPLES = {
+  Mother: ['Aaj paneer banaya. Tumhare papa kaafi din se bol rahe the.', 'Kuch khaas nahi, bas ghar ka kaam.', 'Thoda bukhaar hai do din se.'],
+  Father: ['आज अस्पताल गया था। डॉक्टर ने रविवार को फिर बुलाया है।', 'Chai pee li, ab akhbaar padh raha hoon.', 'Seene mein bahut dard ho raha hai, ghar pe koi nahi hai.'],
+};
+const OTHER = ['Sab badhiya, kal cricket khela doston ke saath.', 'Agle hafte Jaipur ja raha hoon.', 'Mann theek nahi hai aaj kal.'];
+const REASONS = { signal:'something important was mentioned', linked:'it follows naturally from the last question', topic:'it fits a topic they raised', generated:'nothing in the question bank fit, so the AI wrote this one and code checked it', pending:'it returns to something mentioned earlier', new_subject:'it was time for a new subject' };
+const who = () => ({ relationship:$('relationship').value, conversationId:conversation ?? lastChat });
+let lastChat = null, conversation = null, busy = false, recorder = null, starting = false;
+const player = new Audio();
+const MAX_SECONDS = 28; // Sarvam accepts up to 30
+
+function sync() {
+  const off = busy || !conversation || !!recorder || starting;
+  $('mic').disabled = busy || !conversation || starting;
+  $('send').disabled = off; $('text').disabled = off;
+  for (const id of ['start', 'reset']) $(id).disabled = busy || !!recorder || starting;
+  for (const b of $('samples').children) b.disabled = off;
+}
+function add(cls, text) { const m = el('div', cls, text); $('log').append(m); $('log').scrollTop = 1e9; return m; }
+async function post(path, body = {}) {
+  let res;
+  try { res = await fetch(path, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body) }); }
+  catch { throw new Error('The playground server isn’t running. Start it again in the terminal.'); }
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+const words = (s) => s.replaceAll('_', ' ');
+const list = (items, empty) => items.length ? el('ul', '', ...items) : el('p', '', el('small', '', empty));
+
+function calls(nudges) {
+  const items = nudges.map((n) => {
+    const close = (label, status) => { const b = el('button', '', label); b.onclick = async () => {
+      try { $('calls').replaceChildren(...calls((await post('/nudge', { id:n.id, status })).nudges)); } catch (e) { add('note error', e.message); } }; return b; };
+    return el('li', `call ${n.seriousness}`, n.reason, el('div', '', n.suggestion), close('I called', 'done'), close('Dismiss', 'dismissed'));
+  });
+  return [el('h2', '', 'What the user is told'), list(items, 'No call suggested.')];
+}
+const reasonText = (r) => r.kind === 'signal' ? `${words(r.type)} (${r.person})` : r.kind === 'words' ? `emergency words: ${words(r.danger)}` : 'said yes to needing help, but unclear';
+function side(facts, nudges, analysis, next, evaluation, level) {
+  const box = el('div', '', ...calls(nudges)); box.id = 'calls';
+  const out = [box];
+  if (evaluation) {
+    out.push(el('h2', '', 'Seriousness'), el('p', '', el('span', `tag ${evaluation.level}`, `This answer: ${evaluation.level}`), el('span', `tag ${level}`, `This chat: ${level}`)));
+    if (evaluation.reasons.length) out.push(list(evaluation.reasons.map((r) => el('li', '', reasonText(r)))));
+    if (evaluation.clarify.length) out.push(el('p', '', 'Not certain, so it asks first.'));
+    if (!analysis) out.push(el('p', '', 'Groq didn’t respond. This came from the emergency word check.'));
+  }
+  if (analysis) {
+    out.push(el('h2', '', 'Last answer'));
+    const tags = el('p', '', '');
+    for (const t of analysis.topics) tags.append(el('span', 'tag', words(t)));
+    out.push(tags);
+    if (analysis.assistance_needed !== 'not_applicable') out.push(el('p', '', `Help needed now: ${analysis.assistance_needed}`));
+    out.push(el('h2', '', 'Warning signs'), list(analysis.signals.map((s) =>
+      el('li', '', `${words(s.type)} (${s.person})`, el('small', '', s.verified ? `“${s.quote}”` : 'Quote not found in the answer, so unverified'))), 'None found.'));
+    if (analysis.events.length) out.push(el('h2', '', 'Dates and events'), list(analysis.events.map((e) => el('li', '', e.description, el('small', '', e.date ?? 'No date')))));
+    if (next.kind === 'ask' && next.reason) out.push(el('h2', '', 'Why the next question'), el('p', '', `Because ${REASONS[next.reason]}.`));
+  }
+  out.push(el('h2', '', 'Remembered facts'), list(facts.map((f) =>
+    el('li', '', f.fact, el('small', '', `About ${f.subject}${f.status === 'conflicting' ? ', conflicts with another fact' : ''}`))), 'Nothing yet.'));
+  $('side').replaceChildren(...out);
+}
+
+// --- Voice ---
+async function play(button, messageId, automatic) {
+  try {
+    if (!button.src) {
+      button.disabled = true; button.textContent = 'Loading…';
+      const res = await fetch('/speak', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ ...who(), messageId }) });
+      if (!res.ok) throw new Error((await res.json()).error);
+      button.src = URL.createObjectURL(await res.blob());
+    }
+    if (recorder || starting) return;
+    player.src = button.src; await player.play();
+  } catch (e) {
+    // Browsers block sound until the page is used, and a newer question can interrupt this one.
+    if (!['NotAllowedError', 'AbortError'].includes(e.name)) add('note error', e.message);
+  } finally { button.disabled = false; button.textContent = 'Play'; }
+}
+function question(text, messageId, aloud) {
+  const bubble = add('msg agent', text);
+  if ($('mic').hidden) return;
+  const b = el('button', '', 'Play'); b.type = 'button'; b.setAttribute('aria-label', `Play: ${text}`);
+  b.onclick = () => play(b, messageId); bubble.append(b); $('log').scrollTop = 1e9;
+  if (aloud && $('speak').checked) play(b, messageId);
+}
+// Speech-to-text invents words for silence (Sarvam returns "हाँ", yes), so silence must never be sent.
+async function hasSound(blob) {
+  const context = new AudioContext();
+  try {
+    const audio = await context.decodeAudioData(await blob.arrayBuffer());
+    const samples = audio.getChannelData(0), size = Math.floor(audio.sampleRate / 10);
+    let loud = 0; // tenths of a second above a whisper
+    for (let i = 0; i + size <= samples.length; i += size) {
+      let sum = 0;
+      for (let j = i; j < i + size; j++) sum += samples[j] ** 2;
+      if (Math.sqrt(sum / size) > 0.01) loud++;
+    }
+    return loud >= 2;
+  } catch { return false; } finally { context.close(); }
+}
+async function record() {
+  if (recorder) return recorder.stop();
+  player.pause(); starting = true; sync();
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio:{ channelCount:1, noiseSuppression:true } }); }
+  catch { starting = false; sync(); return add('note error', 'The microphone isn’t available. Allow it in the browser’s site settings, then try again.'); }
+  const chunks = [], r = new MediaRecorder(stream);
+  let seconds = 0;
+  const label = () => { $('mic').textContent = `Stop (${MAX_SECONDS - seconds}s left)`; };
+  const timer = setInterval(() => { if (++seconds >= MAX_SECONDS) { clearInterval(timer); r.stop(); } else label(); }, 1000);
+  r.ondataavailable = (e) => chunks.push(e.data);
+  r.onstop = async () => {
+    clearInterval(timer); stream.getTracks().forEach((t) => t.stop());
+    recorder = null; $('mic').textContent = 'Record'; $('mic').classList.remove('on');
+    busy = true; sync();
+    const blob = new Blob(chunks), heard = await hasSound(blob);
+    busy = false; sync();
+    if (!heard) return add('note error', 'No sound was recorded. Check the microphone and try again.');
+    submit(async (clientId) => {
+      const res = await fetch(`/answer-voice?${new URLSearchParams({ ...who(), clientId })}`, { method:'POST', headers:{ 'Content-Type':r.mimeType || 'audio/webm' }, body:blob });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      return data;
+    });
+  };
+  recorder = r; starting = false; r.start(); label(); $('mic').classList.add('on'); sync();
+}
+$('mic').onclick = record;
+
+async function start(aloud) {
+  player.pause();
+  busy = true; conversation = null; sync(); $('log').replaceChildren();
+  try {
+    const r = await post('/start', { relationship:$('relationship').value, language:$('language').value });
+    $('mic').hidden = $('speakRow').hidden = !r.voice; side(r.facts, r.nudges);
+    if (r.notice) notice(r.notice);
+    else { conversation = lastChat = r.conversationId; question(r.message.text, r.message.id, aloud); }
+  } catch (e) { add('note error', e.message); }
+  $('samples').replaceChildren(...(SAMPLES[$('relationship').value] ?? OTHER).map((s) => {
+    const b = el('button', '', s); b.type = 'button'; b.onclick = () => answer(s); return b; }));
+  busy = false; sync(); if (conversation) $('text').focus();
+}
+function notice(n) {
+  const agree = el('button', 'main', 'I agree'); agree.type = 'button';
+  agree.onclick = async () => {
+    agree.disabled = true;
+    try { await post('/agree', { relationship:$('relationship').value, version:n.version }); start(true); }
+    catch (e) { agree.disabled = false; add('note error', e.message); }
+  };
+  $('log').append(el('div', 'notice', el('strong', '', 'Before the first chat, the family member sees:'), el('ol', '', ...n.points.map((p) => el('li', '', p))), agree));
+}
+/** Sends one answer, typed or spoken, and shows the reply. */
+async function submit(send, mine) {
+  busy = true; sync();
+  const clientId = crypto.randomUUID(), wait = add('note', 'Thinking…');
+  let failed;
+  try {
+    const r = await send(clientId);
+    if (!mine && r.transcript) { mine = add('msg me', r.transcript); $('log').insertBefore(mine, wait); }
+    if (r.needsRetry) {
+      failed = add('note', 'The answer is saved, but Groq didn’t respond (often its rate limit). ');
+      const b = el('button', '', 'Try again'); b.type = 'button';
+      b.onclick = () => { failed.remove(); submit(() => post('/retry', who()), mine ?? true); };
+      failed.append(b); side(r.facts, r.nudges);
+    } else {
+      side(r.facts, r.nudges, r.analysis, r.next, r.evaluation, r.level);
+      question(r.message.text, r.message.id, true);
+      if (r.status === 'ended') { add('note', 'Chat ended. Press New chat to continue another day.'); conversation = null; }
+    }
+  } catch (e) { if (mine?.remove) { $('text').value = mine.textContent; mine.remove(); } add('note error', e.message); }
+  wait.remove(); busy = false; sync();
+  if (failed) { for (const x of ['send', 'text', 'mic']) $(x).disabled = true; for (const b of $('samples').children) b.disabled = true; }
+  else $('text').focus();
+}
+function answer(text) {
+  text = text.trim(); if (!text || busy || !conversation) return;
+  $('text').value = '';
+  submit((clientId) => post('/answer', { ...who(), text, clientId }), add('msg me', text));
+}
+$('form').onsubmit = (e) => { e.preventDefault(); answer($('text').value); };
+$('start').onclick = () => start(true);
+$('relationship').onchange = $('language').onchange = () => start(true);
+$('reset').onclick = async () => { try { await post('/reset'); } catch (e) { return add('note error', e.message); } start(true); };
+start(false);
+</script>
+</html>

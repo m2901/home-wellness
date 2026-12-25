@@ -1,0 +1,130 @@
+# Home
+
+Phone app (iOS and Android) for keeping the people in your life together in shared Homes.
+Family members have a short daily voice chat in Hindi or Hinglish. Their relative sees the news from it, and a
+suggestion to call when something deserves one. The app never places a call by itself.
+
+- `mobile/`: React Native app (Expo SDK 58, TypeScript). Screens are in `mobile/src/app/`.
+- `server/`: API (Hono, SQLite). Rules are in `server/src/app.ts`, tables in `server/src/migrations.ts`.
+- `server/src/conversation/`: conversation engine: database tables, relationships,
+  the question bank, the answer analyser, the question selector,
+  the seriousness evaluator and the Conversation Manager. Edit questions in `questions.ts`, then restart the server.
+
+## Run it
+
+Needs Node 24 or newer (`brew install node@24`).
+
+```sh
+cd server && npm install && npm run dev     # terminal 1, port 4000
+cd mobile && npm install && npm start       # terminal 2
+```
+
+Scan the QR code with Expo Go on a phone on the same Wi-Fi, or press `w` for a browser preview.
+To use an API elsewhere, set `EXPO_PUBLIC_API_URL`.
+
+No text messages are sent in development: the login code appears in the app. Anyone who can
+reach the development server can log in as anyone, so keep it on a trusted network. The server
+refuses to start with `NODE_ENV=production` until a real SMS provider is connected.
+
+The app has two tabs. **Today** shows call suggestions, invitations, your chats and news about your people.
+**Homes** is where you add people.
+
+## Dobby demo
+
+The product idea as a clickable web demo: two phones, each with its own animated helper, Dobby. In `server/`, run
+`npm run butler` and open http://localhost:4300. Press **Skip setup** to jump past onboarding, and **Next day** to see
+reminders. It runs only on this computer and forgets everything when stopped. Calls are pretend.
+
+It costs nothing by default: rules understand the answers and the browser speaks. Two switches on the page turn on Groq
+(better understanding) and Sarvam (paid voice). Chrome's own speech-to-text sends recordings to Google.
+
+- `butler/world.ts`: everything Dobby does. The only part that sends anything to anyone.
+- `butler/memory.ts`: the search half of RAG (word and concept matching, no embeddings). Dobby searches only its
+  owner's notes.
+- `butler/brain.ts`: the writing half of RAG, facts and follow-up questions. Free rules, or Groq.
+- `butler/tracks.ts`: turns a spoken reminder into a person, subject, date and repeat, to check before saving.
+- `butler/topics.ts`: topics and questions. Edit them here.
+
+It is separate from the mobile app and its database.
+
+## See both sides at once
+
+With your keys in `server/.env`, run `npm run demo` in `server/` and open http://localhost:4200. It shows the real app
+on two phones, a mother's and her daughter's, so you can answer on one and watch the other. It has no daily limits,
+only accepts connections from this computer and forgets everything when stopped. What you say goes to Groq and Sarvam,
+so don't use real people's health details.
+
+## Check it
+
+```sh
+cd server && npm test && npm run typecheck
+cd mobile && npx tsc --noEmit && npx expo lint
+```
+
+`server/samples/conversations.ts` holds sample conversations and what should come out of each. The tests play them with
+scripted replies. After changing a prompt or the model, run `npm run check-live` in `server/` to play them with the
+real LLM. It uses about 16 Groq requests, plus retries, and takes a few minutes on a free account.
+
+## Try the answer analyser
+
+Tests use mocked replies. To send sample Hindi and Hinglish answers to Groq, copy `server/.env.example`
+to `server/.env`, add your key, then run `npm run try-analyser` in `server/`. What you send goes to Groq,
+so don't use real people's health details.
+
+## Look inside the conversation engine
+
+With your Groq key in `server/.env`, run `npm run playground` in `server/` and open http://localhost:4100.
+You play the family member. Add `SARVAM_API_KEY` too to answer by voice (up to 30 seconds) and hear the questions. It only accepts connections from this computer and forgets everything when stopped.
+
+## What the LLM may do
+
+The LLM is an internal service that takes text and returns JSON. It never talks to anyone, sends a message
+or starts a conversation, and it is given no tools.
+
+- It analyses transcripts, extracts facts, reports seriousness signals, and picks the most natural
+  next question from a list the code allows. If none fits, it may draft one, up to three per conversation.
+- Code sets the seriousness level (low, medium, high) from those signals and a list of emergency words that
+  works even when the LLM is down. Medium and high create a call recommendation. Nothing ever places a call.
+- Questions about health, emergencies and distress are chosen by code, never by the LLM.
+- Code validates everything it returns. A drafted question that breaks a rule is discarded.
+- The Conversation Manager is the only part that starts conversations and delivers messages. It
+  passes the approved text to text-to-speech, which reads exactly that text. Questions from the bank are read
+  from their Hindi wording, because speech is clearest from Devanagari.
+
+`server/test/llm-boundary.test.ts` enforces this.
+
+## Conversation API
+
+Keys go in `server/.env`. Without `GROQ_API_KEY` these routes are off; without `SARVAM_API_KEY` chats are text only.
+All need a login. Languages are `hi` (Hindi) and `hi-Latn` (Hinglish).
+
+For the family member:
+
+| Route | Purpose |
+|---|---|
+| `GET /chats` | Relatives whose agents can talk to me |
+| `GET`, `POST`, `DELETE /chats/:id/notice` | Read, accept (`{version}`) or withdraw from the sharing notice |
+| `POST /chats/:id/start` | Start today's chat or resume an open one (`{language}`) |
+| `GET /conversations/:id` | The chat so far, including my own words |
+| `POST /conversations/:id/answers` | Answer in text (`{text, clientId}`) |
+| `POST /conversations/:id/voice-answers?clientId=` | Answer by voice: the recording is the body. Don't send silence |
+| `POST /conversations/:id/retry` | Try again when `needsRetry` is true |
+| `GET /conversations/:id/messages/:messageId/audio` | Hear a question |
+
+For the user:
+
+| Route | Purpose |
+|---|---|
+| `GET /circle`, `GET /circle/:id` | People, then one person's facts and chat history. Never transcripts |
+| `GET /call-suggestions`, `POST /call-suggestions/:id` | Open suggestions; close one (`{status: "done" or "dismissed"}`) |
+
+`clientId` is any unique id made by the app for each answer. Sending the same one again is safe.
+Each family member gets at most one chat per relative and two in total per day (India time).
+
+## Rules
+
+- People are matched to invitations by phone number, so you can invite someone who has no account yet.
+- Only people who accepted can open a Home. Any of them can add more people.
+- Relationship and category are from the inviter's point of view ("Asha's father").
+- Dates can be edited by the person, whoever added them, or the Home's creator. The year is optional.
+- Someone who declined can be invited again. There is no limit on Home size.

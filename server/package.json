@@ -1,0 +1,33 @@
+{
+  "name": "home-wellness-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env --watch src/index.ts",
+    "start": "node --env-file-if-exists=.env src/index.ts",
+    "test": "node --test",
+    "check-live": "node --env-file-if-exists=.env scripts/check-live.ts",
+    "demo": "npm --prefix ../mobile run build:demo && node --env-file-if-exists=.env demo/server.ts",
+    "butler": "node --env-file-if-exists=.env butler/server.ts",
+    "playground": "node --env-file-if-exists=.env playground/server.ts",
+    "try-analyser": "node --env-file-if-exists=.env scripts/try-analyser.ts",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@fontsource/baloo-2": "^5.3.1",
+    "@fontsource/mukta": "^5.3.1",
+    "@hono/node-server": "^2.2.0",
+    "hono": "^5.0.5",
+    "htm": "^3.1.1",
+    "libphonenumber-js": "^1.13.19",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^7.1.2"
+  }
+}

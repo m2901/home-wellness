@@ -1,0 +1,395 @@
+import { html, render, useEffect, useRef, useState } from '/lib/preact.js';
+
+const post = async (action, body = {}) => {
+  const res = await fetch(`/api/do/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const reply = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(reply.error ?? 'Something went wrong. Please try again.');
+};
+const day = (d, o = { day: 'numeric', month: 'long' }) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { ...o, timeZone: 'UTC' });
+
+// Voice. Free by default: the browser reads butler notes aloud.
+let current = null;
+function stop() {
+  current?.audio?.pause();
+  speechSynthesis.cancel();
+  current?.done();
+  current = null;
+}
+const canPlay = (item, use) => item.audio || (use.sarvam && item.from === 'butler');
+function play(item, who, use, done) {
+  stop();
+  const me = current = { done };
+  const end = () => { if (current === me) { current = null; done(); } };
+  const read = () => {
+    if (current !== me) return;
+    const u = new SpeechSynthesisUtterance(item.speech ?? item.text);
+    const hindi = /[\u0900-\u097F]/.test(u.text) || item.speech;
+    u.lang = hindi ? 'hi-IN' : 'en-IN';
+    const voice = speechSynthesis.getVoices().find((v) => v.lang.replace('_', '-') === u.lang);
+    if (voice) u.voice = voice;
+    u.onend = u.onerror = end;
+    speechSynthesis.speak(u);
+  };
+  if (!canPlay(item, use)) return read();
+  me.audio = new Audio(item.audio ? `/api/audio/${item.audio}?as=${who}` : `/api/speak/${item.id}?as=${who}`);
+  me.audio.onended = end;
+  me.audio.onerror = read;
+  me.audio.play().catch(() => {});
+}
+
+const Play = () => html`<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M5 2.5v15l13-7.5z"/></svg>`;
+const Stop = () => html`<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="2"/></svg>`;
+const Mic = () => html`<svg viewBox="0 0 20 26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><rect x="6" y="1.5" width="8" height="14" rx="4" fill="currentColor"/><path d="M2 12a8 8 0 0 0 16 0M10 20v4"/></svg>`;
+
+/** Dobby: an original little helper, drawn here. Moods: listen, think, talk, happy, concern. */
+function Dobby({ two, mood = '' }) {
+  const [tunic, fold, scarf] = two ? ['#A9B58C', '#8E9C70', '#F2A48F'] : ['#C9A27C', '#B08860', '#8FC7B5'];
+  const skin = '#EBC8AE', shade = '#D9AE93', ink = '#4A3540';
+  const sad = mood === 'concern';
+  return html`<svg class=${`dobby ${mood}`} viewBox="0 0 160 170" aria-hidden="true">
+    <ellipse cx="80" cy="165" rx="36" ry="4" fill="#00000014"/>
+    <path d="M67 148v13q-9 0-10 4h18v-17zM93 148v13q9 0 10 4H85v-17z" fill=${shade}/>
+    <path d="M59 107q-13 12-14 27" stroke=${skin} stroke-width="8" stroke-linecap="round" fill="none"/>
+    <g class="arm"><path d="M101 107q13 12 14 27" stroke=${skin} stroke-width="8" stroke-linecap="round" fill="none"/></g>
+    <path d="M62 98h36q5 26 11 52l-9-3-7 6-7-6-6 6-6-6-7 6-7-6-9 3q6-26 11-52z" fill=${tunic}/>
+    <path d="M91 98h7q5 26 11 52l-9-3-3 3q-1-28-6-52z" fill=${fold}/>
+    <rect x="66" y="124" width="12" height="11" rx="2" fill=${fold}/><path d="M64 127l4 1M75 137l1-4M79 126l-3 1" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/>
+    <g class="head-g">
+      <g class="ear l"><path d="M42 56Q18 34 3 30q3 32 38 43z" fill=${skin}/><path d="M39 59Q22 43 11 38q6 20 28 29z" fill="#F3A9A0"/></g>
+      <g class="ear r"><path d="M118 56q24-22 39-26-3 32-38 43z" fill=${shade}/><path d="M121 59q17-16 28-21-6 20-28 29z" fill="#E99B92"/></g>
+      <path d="M80 14c28 0 43 18 43 42 0 26-19 45-43 45S37 82 37 56c0-24 15-42 43-42z" fill=${skin}/>
+      <path d="M105 24c12 8 18 19 18 32 0 26-19 45-43 45 26-9 36-42 25-77z" fill=${shade} opacity=".55"/>
+      <path d="M74 17q-4-9-12-9 9-5 17 3 1-9 10-10-5 6-3 13 5-4 11-1-7 1-9 5z" fill="#8A6654"/>
+      <ellipse cx="48" cy="74" rx="8" ry="5" fill="#F3A9A0" opacity=".75"/><ellipse cx="112" cy="74" rx="8" ry="5" fill="#F3A9A0" opacity=".75"/>
+      <g class="eye"><circle cx="60" cy="56" r="15" fill="#fff"/><g class="pupil"><circle cx="62" cy="57" r="10" fill="#7A5A3C"/><circle cx="62" cy="57" r="6" fill="#2F2028"/><circle cx="66" cy="52" r="3.4" fill="#fff"/></g></g>
+      <g class="eye"><circle cx="100" cy="56" r="15" fill="#fff"/><g class="pupil"><circle cx="98" cy="57" r="10" fill="#7A5A3C"/><circle cx="98" cy="57" r="6" fill="#2F2028"/><circle cx="102" cy="52" r="3.4" fill="#fff"/></g></g>
+      <path d=${sad ? 'M48 38q9-7 20-8M112 38q-9-7-20-8' : mood === 'happy' ? 'M47 34q9-8 21-3M113 34q-9-8-21-3' : 'M48 37q8-5 19-3M112 32q-8-6-19-2'} stroke="#8A6654" stroke-width="3.4" stroke-linecap="round" fill="none"/>
+      <path d="M76 70q4 5 8 0" stroke="#C08D74" stroke-width="3" stroke-linecap="round" fill="none"/>
+      ${mood === 'talk' ? html`<ellipse class="mouth" cx="80" cy="85" rx="8" ry="5" fill="#9C4350"/>`
+        : mood === 'happy' ? html`<path d="M64 79q16 5 32 0-3 15-16 15t-16-15z" fill="#9C4350"/><path d="M70 81q10 2 20 0v4H70z" fill="#fff"/>`
+        : sad ? html`<path d="M71 89q9-7 18 0" stroke=${ink} stroke-width="3" stroke-linecap="round" fill="none"/>`
+        : html`<path d="M66 82q15 10 29-2" stroke=${ink} stroke-width="3" stroke-linecap="round" fill="none"/>`}
+    </g>
+    <path d="M57 100q23 10 46 0l1 9q-24 9-48 0z" fill=${scarf}/><path d="M91 108l12 19-10 1-7-18z" fill=${scarf}/><path d="M86 110l5-2 5 8-7 2z" fill="#00000018"/>
+  </svg>`;
+}
+
+/** Records a note, or takes typed words. Sends nothing until Send is pressed. */
+function Composer({ voice, sample, use, submit, cancel, listening, action = 'Send' }) {
+  const [text, setText] = useState('');
+  const [state, setState] = useState('idle');
+  const [take, setTake] = useState(null);
+  const [error, setError] = useState('');
+  const rec = useRef(null);
+  const root = useRef(null);
+  useEffect(() => () => { rec.current?.close(); listening?.(false); }, []);
+  useEffect(() => { listening?.(state === 'recording'); }, [state]);
+  useEffect(() => { // Keeps Send in view without moving the page.
+    const box = root.current.closest('.body');
+    const below = root.current.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom + 12;
+    if (below > 0) box.scrollTop += below;
+  }, [take, error, voice]);
+
+  async function record() {
+    setError(''); setTake(null); stop();
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch { return setError('The microphone isn’t available. Type the words instead.'); }
+    const recorder = new MediaRecorder(stream);
+    const chunks = [];
+    const context = new AudioContext();
+    const meter = context.createAnalyser();
+    context.createMediaStreamSource(stream).connect(meter);
+    const samples = new Float32Array(meter.fftSize);
+    let loud = 0;
+    const timer = setInterval(() => {
+      meter.getFloatTimeDomainData(samples);
+      if (Math.sqrt(samples.reduce((n, x) => n + x * x, 0) / samples.length) > 0.01) loud++;
+    }, 100);
+    // Free speech-to-text, where the browser has it (Chrome sends the sound to Google).
+    const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+    let listener = null;
+    if (!use.sarvam && Recognition) {
+      listener = new Recognition();
+      Object.assign(listener, { lang: 'hi-IN', continuous: true, interimResults: true });
+      listener.onresult = (e) => setText([...e.results].map((r) => r[0].transcript).join(' ').trim());
+      listener.onerror = () => {};
+      try { listener.start(); } catch { listener = null; }
+    }
+    const limit = setTimeout(() => recorder.state === 'recording' && recorder.stop(), 30_000);
+    const close = () => { clearInterval(timer); clearTimeout(limit); listener?.stop(); stream.getTracks().forEach((t) => t.stop()); if (context.state !== 'closed') context.close(); };
+    let left = false;
+    rec.current = { stop: () => recorder.stop(), close: () => { left = true; if (recorder.state === 'recording') recorder.stop(); close(); } };
+    recorder.ondataavailable = (e) => chunks.push(e.data);
+    recorder.onstop = async () => {
+      close();
+      if (left) return;
+      if (loud < 3) { setState('idle'); return setError('I couldn’t hear anything. Try again closer to the microphone, or type.'); }
+      try {
+        setState('busy');
+        const blob = new Blob(chunks, { type: recorder.mimeType });
+        const res = await fetch('/api/audio', { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
+        const { id, error } = await res.json();
+        if (!res.ok) throw new Error(error);
+        setTake({ id, url: URL.createObjectURL(blob) });
+        if (use.sarvam) {
+          const heard = await (await fetch(`/api/transcribe/${id}`, { method: 'POST' })).json();
+          if (heard.error) setError(heard.error); else setText(heard.text);
+        }
+      } catch (e) { setError(e.message); }
+      setState('idle');
+    };
+    recorder.start();
+    setText(''); setState('recording');
+  }
+  async function send() {
+    setState('busy');
+    try { await submit({ text: text.trim(), audio: take?.id }); }
+    catch (e) { setError(e.message); setState('idle'); }
+  }
+  return html`<div class="compose" ref=${root}>
+    ${voice && html`<button class=${`record ${state === 'recording' ? 'on' : ''}`} disabled=${state === 'busy'} aria-label=${state === 'recording' ? 'Stop recording' : 'Record'} onClick=${() => (state === 'recording' ? rec.current.stop() : record())}>${state === 'recording' ? html`<${Stop}/>` : html`<${Mic}/>`}</button>`}
+    ${take && html`<audio controls src=${take.url} style="width:100%"></audio>`}
+    <label>${voice ? (take ? 'Words heard (correct them if needed)' : action === 'Send' ? 'Or type the words, and the browser will speak them' : 'Or type it') : 'Your message'}
+      <textarea value=${text} onInput=${(e) => setText(e.target.value)}></textarea></label>
+    ${sample && !take && state === 'idle' && html`<button onClick=${() => setText(sample)}>Use a sample answer</button>`}
+    ${take && !text && html`<small>Without words, the note is still sent, but Dobby can’t remember anything from it.</small>`}
+    ${error && html`<p class="error" role="alert">${error}</p>`}
+    <div class="row"><button class="main grow" disabled=${state !== 'idle' || (!text.trim() && !take)} onClick=${send}>${action}</button><button class="plain" onClick=${cancel}>Cancel</button></div>
+  </div>`;
+}
+
+function DetailsForm({ member, submit, skip, cancel = 'Cancel' }) {
+  const [form, setForm] = useState({ birthday: member?.birthday ?? '', anniversary: member?.anniversary ?? '', gender: member?.gender ?? '' });
+  const [error, setError] = useState('');
+  const field = (name) => ({ value: form[name], onInput: (e) => setForm({ ...form, [name]: e.target.value }) });
+  return html`<form class="compose" onSubmit=${(e) => { e.preventDefault(); submit(form).catch((x) => setError(x.message)); }}>
+    <small>People in your homes can see these dates.</small>
+    <label>Birthday<input type="date" ...${field('birthday')}/></label>
+    <label>Anniversary (if any)<input type="date" ...${field('anniversary')}/></label>
+    <label>Gender<select ...${field('gender')}><option value="">Not set</option><option value="male">Male</option><option value="female">Female</option></select></label>
+    ${error && html`<p class="error" role="alert">${error}</p>`}
+    <div class="row"><button class="main grow">Save</button><button type="button" class="plain" onClick=${skip}>${cancel}</button></div>
+  </form>`;
+}
+
+const WAVE = [40, 70, 95, 60, 35, 80, 100, 55, 75, 45, 90, 65, 30, 70, 50, 85, 40, 60];
+function Message({ item, v, use, ask, talk, talking, listening }) {
+  const [writing, setWriting] = useState(null);
+  const open = item.choices && !item.picked;
+  const act = (choice, extra) => post('act', { as: v.me.id, item: item.id, choice, ...extra });
+  const side = item.from === 'me' ? 'me' : item.from === 'butler' ? '' : 'other';
+  const label = item.choices?.find((c) => c.id === item.picked)?.label;
+  return html`<div class=${`msg ${side} ${item.kind} ${item.urgent ? 'urgent' : ''} ${open ? 'open' : ''}`}>
+    ${side === 'other' && html`<span class="who">${item.fromName}</span>`}
+    ${item.kind === 'voice' && html`<div class=${`player ${talking ? 'playing' : ''}`}>
+      <button aria-label=${talking ? 'Stop' : 'Play voice note'} onClick=${() => talk(item)}>${talking ? html`<${Stop}/>` : html`<${Play}/>`}</button>
+      <span class="wave">${WAVE.map((h) => html`<i style=${`height:${h}%`}></i>`)}</span></div>`}
+    ${item.text}
+    ${item.lines && html`<ul>${item.lines.map((l) => html`<li>${l}</li>`)}</ul>`}
+    ${item.sources && html`<details><summary>Where I got this</summary>${item.sources.map((s) => html`<p>${s.text}<br/><small>${s.source}${s.day ? `, ${day(s.day)}` : ''}</small></p>`)}</details>`}
+    ${open && item.kind === 'details' && html`<${DetailsForm} member=${v.me} cancel="Skip" submit=${(f) => act('save', f)} skip=${() => ask(act('later'))}/>`}
+    ${open && item.kind !== 'details' && (writing
+      ? html`<${Composer} voice=${writing !== 'message'} key=${writing} sample=${item.sample} listening=${listening} use=${use} submit=${(x) => act(writing, x)} cancel=${() => setWriting(null)}/>`
+      : html`<div class="choices">${item.choices.map((c) => html`<button class=${c.id === 'later' && item.choices.length > 1 ? 'quiet' : ''} onClick=${() => (['voice', 'message', 'note'].includes(c.id) ? setWriting(c.id) : ask(act(c.id)))}>${c.label}</button>`)}</div>`)}
+    ${label && !['voice', 'message', 'note', 'save'].includes(item.picked) && html`<span class="picked">${label}</span>`}
+  </div>`;
+}
+
+function Chat({ v, use, ask, talk, playing, listening }) {
+  const [text, setText] = useState('');
+  const box = useRef(null);
+  useEffect(() => { box.current.scrollTop = box.current.scrollHeight; }, [v.feed.length, v.thinking]);
+  let last = null;
+  const english = v.me.lang === 'en';
+  return html`<div class="body" ref=${box} aria-live="polite">
+      ${!v.feed.length && html`<div class="msg">${v.homes.length ? 'Add your family in the Family tab. I’ll start once someone joins.' : 'Create a home in the Family tab, and I’ll get to work.'}</div>`}
+      ${v.feed.map((item) => { const fresh = item.day !== last; last = item.day; return html`${fresh && html`<div class="day" key=${item.day}>${day(item.day)}</div>`}
+        <${Message} key=${item.id} item=${item} v=${v} use=${use} ask=${ask} talk=${talk} listening=${listening} talking=${playing === item.id}/>`; })}
+      ${v.thinking && html`<div class="msg">Thinking…</div>`}
+    </div>
+    ${!!v.homes.length && html`<form class="bottom" onSubmit=${(e) => { e.preventDefault(); if (text.trim()) { ask(post('chat', { as: v.me.id, text })); setText(''); } }}>
+      <input aria-label="Ask Dobby" onFocus=${() => listening(true)} onBlur=${() => listening(false)} placeholder=${english ? 'Ask Dobby' : 'Dobby se poochein'} value=${text} onInput=${(e) => setText(e.target.value)}/>
+      ${text.trim() ? html`<button class="main">Send</button>` : html`<button type="button" onClick=${() => ask(post('next', { as: v.me.id }))}>${english ? 'What’s next?' : 'Aur kuch?'}</button>`}
+    </form>`}`;
+}
+
+function AddPerson({ v, home, relations, done, ask }) {
+  const categories = [...new Set(Object.values(relations).map((r) => r.category))];
+  const [category, setCategory] = useState(categories[0]);
+  const [type, setType] = useState('');
+  const taken = home.members.filter((m) => m.status !== 'declined').map((m) => m.id);
+  return html`<div class="card"><h3>Add someone</h3>
+    <b>Category</b><div class="pick">${categories.map((c) => html`<button aria-pressed=${c === category} onClick=${() => { setCategory(c); setType(''); }}>${c}</button>`)}</div>
+    <b>Relationship</b><div class="pick">${Object.entries(relations).filter(([, r]) => r.category === category).map(([t]) => html`<button aria-pressed=${t === type} onClick=${() => setType(t)}>${t}</button>`)}</div>
+    ${type && html`<b>Choose a contact</b>${v.contacts.filter((c) => !taken.includes(c.id)).map((c) => html`<div class="person" key=${c.id}><span class="face">${c.name[0]}</span><div>${c.name}<br/><small>+91 ${c.phone}</small></div>
+      <button class="main" aria-label=${`Invite ${c.name}`} onClick=${() => ask(post('invite', { as: v.me.id, home: home.id, to: c.id, type })).then((ok) => ok && done())}>Invite</button></div>`)}`}
+    <button class="plain" onClick=${done}>Cancel</button></div>`;
+}
+
+function Family({ v, relations, ask, go }) {
+  const [name, setName] = useState('');
+  const [adding, setAdding] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [another, setAnother] = useState(false);
+  return html`<div class="body">
+    ${v.homes.map((h) => html`<h2 key=${h.id}>${h.name}</h2>
+      ${h.members.map((m) => html`<div class="card" key=${m.id}><div class="person"><span class="face">${m.name[0]}</span>
+        <div><b>${m.id === v.me.id ? 'You' : m.name}</b><br/><small>${m.status === 'accepted' ? [m.relation, m.birthday ? `birthday ${day(m.birthday)}` : m.id !== v.me.id && 'birthday not added yet', m.anniversary && `anniversary ${day(m.anniversary)}`].filter(Boolean).join(', ') : `${m.relation}, ${m.status === 'invited' ? 'waiting for an answer' : 'said no'}`}</small></div>
+        ${m.status === 'accepted' && m.id !== v.me.id && html`<button class="main" onClick=${() => ask(post('contact', { as: v.me.id, to: m.id })).then((ok) => ok && go('Dobby'))}>Reach</button>`}</div>
+        ${m.id === v.me.id && (editing === m.id ? html`<${DetailsForm} member=${m} submit=${(f) => post('details', { as: v.me.id, ...f }).then(() => setEditing(null))} skip=${() => setEditing(null)}/>` : html`<button class="plain" onClick=${() => setEditing(m.id)}>Edit my dates</button>`)}
+      </div>`)}
+      ${adding === h.id ? html`<${AddPerson} v=${v} home=${h} relations=${relations} ask=${ask} done=${() => setAdding(null)}/>` : html`<button class="main" onClick=${() => setAdding(h.id)}>Add someone</button>`}`)}
+    ${!v.homes.length || another ? html`<form class="card" onSubmit=${(e) => { e.preventDefault(); ask(post('createHome', { as: v.me.id, name })).then((ok) => { if (ok) { setName(''); setAnother(false); } }); }}>
+      <h2>Create a home</h2><label>Name<input value=${name} placeholder="Sharmas" onInput=${(e) => setName(e.target.value)}/></label><button class="main">Create home</button></form>`
+      : html`<button class="plain" onClick=${() => setAnother(true)}>Create another home</button>`}
+  </div>`;
+}
+
+function Notes({ v, ask }) {
+  const about = Object.groupBy(v.memories, (m) => m.name);
+  return html`<div class="body"><h2>Notes</h2><small>What Dobby remembers for you. Only you can see this.</small>
+    ${!v.memories.length && html`<p>Nothing yet. I save the main points when someone replies to you.</p>`}
+    ${Object.entries(about).map(([name, list]) => html`<div class="card" key=${name}><h3>${name}</h3>
+      ${list.map((m) => html`<div class="person" key=${m.id}><div>${m.text}<br/><small>${m.text.includes(m.source) ? '' : `“${m.source}”, `}saved ${day(m.day)}${m.due ? html`<br/><b>Reminder: ${day(m.due)}</b>` : ''}</small></div><button class="plain" aria-label=${`Forget: ${m.text}`} onClick=${() => ask(post('forget', { as: v.me.id, id: m.id }))}>Forget</button></div>`)}</div>`)}
+  </div>`;
+}
+
+function Tracks({ v, ask, use, repeats, listening }) {
+  const people = [...new Map(v.homes.flatMap((h) => h.members).filter((m) => m.status === 'accepted' && m.id !== v.me.id).map((m) => [m.id, m])).values()];
+  const [mode, setMode] = useState('list');
+  const [f, setF] = useState(null);
+  const field = (name) => ({ value: f[name], onInput: (e) => setF({ ...f, [name]: e.target.value }) });
+  const blank = { who: '', name: '', question: '', date: v.today, repeat: 'once' };
+  const top = useRef(null);
+  useEffect(() => { if (top.current) top.current.scrollTop = 0; }, [mode]);
+  async function read({ text }) {
+    if (!text) throw new Error('I couldn’t make out any words. Type them instead.');
+    const res = await fetch('/api/draft-track', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ as: v.me.id, text }) });
+    const draft = await res.json();
+    if (!res.ok) throw new Error(draft.error);
+    setF({ ...blank, ...draft }); setMode('form');
+  }
+  return html`<div class="body" ref=${top}><h2>Tracks</h2>
+    ${mode === 'list' && html`<p>Tell me what to remind you about, and when.</p>
+      <button class="main speak" onClick=${() => setMode('voice')}><${Mic}/>Record a reminder</button><button class="plain" onClick=${() => { setF(blank); setMode('form'); }}>Type it instead</button>
+      <h3>Coming up</h3>
+      ${!v.upcoming.length && html`<p>No reminders yet.</p>`}
+      ${v.upcoming.map((u) => html`<div class="card track" key=${u.id}><div class="when"><b>${day(u.date, { day: 'numeric' })}</b>${day(u.date, { month: 'short' })}</div><div><b>${u.text}</b><br/><small>${day(u.date, { weekday: 'long' })}, ${u.repeat}</small>
+        ${u.kind !== 'family' && html`<div class="row"><input class="grow" type="date" aria-label=${`Date for ${u.text}`} min=${v.today} value=${u.date} onChange=${(e) => e.target.value && ask(post('moveReminder', { as: v.me.id, id: u.id, date: e.target.value }))}/>
+          <button class="plain" aria-label=${`Remove ${u.text}`} onClick=${() => ask(post(u.kind === 'track' ? 'removeTrack' : 'forget', { as: v.me.id, id: u.id }))}>Remove</button></div>`}</div></div>`)}`}
+    ${mode === 'voice' && html`<p>For example: “Papa se roz ghar ke construction ke baare mein poochna”.</p>
+      <${Composer} voice listening=${listening} use=${use} action="Next" sample="Papa se roz ghar ke construction ke baare mein poochna" submit=${read} cancel=${() => setMode('list')}/>`}
+    ${mode === 'form' && html`<p>Check the details before saving.</p><form class="card" onSubmit=${(e) => { e.preventDefault(); ask(post('addTrack', { as: v.me.id, ...f })).then((ok) => ok && setMode('list')); }}>
+      <label>What about?<input ...${field('name')} placeholder="construction of my home"/></label>
+      <label>Ask someone?<select ...${field('who')}><option value="">No, just remind me</option>${people.map((p) => html`<option value=${p.id}>${p.name}${p.relation ? ` (${p.relation})` : ''}</option>`)}</select></label>
+      <label>Date<input type="date" min=${v.today} ...${field('date')}/></label>
+      <label>Repeat<select ...${field('repeat')}>${Object.entries(repeats).map(([id, t]) => html`<option value=${id}>${t[0].toUpperCase() + t.slice(1)}</option>`)}</select></label>
+      ${f.who && html`<label>The question (optional)<input ...${field('question')} placeholder="Ghar ka kaam kahan tak pahuncha?"/></label>`}
+      <div class="row"><button class="main grow">Save reminder</button><button type="button" class="plain" onClick=${() => setMode('list')}>Cancel</button></div></form>`}
+  </div>`;
+}
+
+function Login({ ask }) {
+  const [f, setF] = useState({ name: 'Medha', phone: '98000 00001', code: '' });
+  const [sent, setSent] = useState(false);
+  const field = (name) => ({ value: f[name], onInput: (e) => setF({ ...f, [name]: e.target.value }) });
+  return html`<form class="body welcome" onSubmit=${(e) => { e.preventDefault(); if (!sent) setSent(true); else ask(post('login', f)); }}>
+    <${Dobby} mood="happy"/><h2>Hello, I’m Dobby</h2><p>I remember your family’s dates, ask how everyone is, and bring you their replies.</p>
+    <label>Your name<input ...${field('name')}/></label><label>Phone number<input inputmode="tel" ...${field('phone')}/></label>
+    ${sent && html`<label>Code (the demo code is 123456)<input inputmode="numeric" ...${field('code')}/></label>`}
+    <button class="main">${sent ? 'Log in' : 'Send code'}</button></form>`;
+}
+
+function Phone({ v, two, state, ask }) {
+  const [tab, setTab] = useState('Dobby');
+  const [listening, setListening] = useState(false);
+  const [playing, setPlaying] = useState(null);
+  useEffect(() => stop, []);
+  const talk = (item) => {
+    if (playing === item.id) return stop();
+    play(item, v.me.id, state.use, () => setPlaying(null));
+    setPlaying(item.id);
+  };
+  const speaking = v.feed.find((i) => i.id === playing)?.from === 'butler';
+  const mood = listening ? 'listen' : speaking ? 'talk' : v.thinking ? 'think' : v.feed.slice(-4).findLast((i) => i.mood)?.mood ?? '';
+  const as = { as: v.me.id };
+  return html`<div class=${`phone ${two ? 'two' : ''}`}>
+    ${!v.me.loggedIn ? html`<${Login} ask=${ask}/>` : html`
+      <div class="head"><${Dobby} two=${two} mood=${mood}/>
+        <div><h2>${state.helper}</h2><p>${v.me.name.split(' ')[0]}’s helper</p><small>${day(v.today, { weekday: 'long', day: 'numeric', month: 'long' })}</small></div>
+        <button aria-label="Change Dobby’s language" onClick=${() => ask(post('lang', { ...as, lang: v.me.lang === 'en' ? 'hi' : 'en' }))}>${v.me.lang === 'en' ? 'English' : 'Hinglish'}</button></div>
+      ${v.invitations.map((i) => html`<div class="body" style="flex:none" key=${i.id}><div class="card"><h3>${i.by} invites you to ${i.name}</h3>
+        <small>Dobby will pass on questions from people in this home. What you send, and the main points from it, including about your health, go to the person who asked. You can always say “Abhi nahi”.</small>
+        <div class="row"><button class="main grow" onClick=${() => ask(post('respond', { ...as, home: i.id, accept: true }))}>Accept</button><button onClick=${() => ask(post('respond', { ...as, home: i.id, accept: false }))}>No thanks</button></div></div></div>`)}
+      ${tab === 'Dobby' && html`<${Chat} v=${v} use=${state.use} ask=${ask} talk=${talk} playing=${playing} listening=${setListening}/>`}
+      ${tab === 'Family' && html`<${Family} v=${v} relations=${state.relations} ask=${ask} go=${setTab}/>`}
+      ${tab === 'Notes' && html`<${Notes} v=${v} ask=${ask}/>`}
+      ${tab === 'Tracks' && html`<${Tracks} v=${v} ask=${ask} use=${state.use} repeats=${state.repeats} listening=${setListening}/>`}
+      <nav class="tabs">${['Dobby', 'Family', 'Notes', 'Tracks'].map((t) => html`<button aria-current=${t === tab ? 'page' : null} onClick=${() => setTab(t)}>${t}</button>`)}</nav>`}
+    ${v.call && html`<div class="calling"><span class="face">${v.call.name[0]}</span><h2>${v.call.name}</h2>
+      <p>${v.call.state === 'connected' ? 'On the call (pretend: there is no sound)' : v.call.mine ? 'Calling…' : 'is calling you'}</p>
+      <div class="row">${v.call.state === 'ringing' && !v.call.mine && html`<button onClick=${() => ask(post('call', { ...as, do: 'accept' }))}>Answer</button>`}
+      <button class="end" onClick=${() => ask(post('call', { ...as, do: 'end' }))}>${v.call.state === 'ringing' && !v.call.mine ? 'Decline' : 'End call'}</button></div></div>`}
+  </div>`;
+}
+
+const STORY = [
+  ['login', 'Medha logs in'], ['home', 'Creates the home “Sharmas”'], ['invite', 'Invites the family'], ['accept', 'They accept', 'Pick each person above the right phone.'],
+  ['details', 'Each person adds their own dates', 'On the right phone, under the welcome.'], ['event', 'Dobby spots a birthday today', 'On the right phone, use today’s date.'], ['checkin', 'Dobby offers to ask about Papa’s day'],
+  ['reply', 'Papa answers by voice'], ['followup', 'Dobby asks only what fits'], ['summary', 'The main points are saved as notes'], ['topic', 'Offers food, sleep, social and more'],
+  ['track', 'Medha records a reminder', 'In the Tracks tab.'], ['ask', 'Asks Dobby from the notes', 'Try: Papa ki report kab aayegi?'], ['nextDay', 'Next day', 'Press the button at the top.'], ['reminder', 'Dobby remembers the report'],
+];
+
+function App() {
+  const [state, setState] = useState(null);
+  const [other, setOther] = useState('suresh');
+  const [seen, setSeen] = useState({});
+  const [toast, setToast] = useState('');
+  const seq = useRef(0);
+  const world = useRef(0);
+  const shown = useRef(other);
+  shown.current = other;
+  const latest = useRef(0);
+  const load = async () => {
+    const n = ++latest.current;
+    const next = await (await fetch(`/api/state?for=medha,${shown.current}`)).json();
+    if (n !== latest.current) return;
+    // Follow the story: show the phone that something was just sent to.
+    if (next.focus.seq < seq.current) { seq.current = 0; world.current++; setSeen({}); }
+    if (next.focus.seq > seq.current) {
+      seq.current = next.focus.seq;
+      if (next.focus.person !== shown.current) return setOther(next.focus.person);
+    }
+    setState(next);
+  };
+  useEffect(() => { load(); }, [other]);
+  useEffect(() => {
+    const changes = new EventSource('/api/changes');
+    changes.onmessage = load;
+    return () => changes.close();
+  }, []);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 5000); return () => clearTimeout(t); }, [toast]);
+  const ask = (promise) => promise.then(() => true, (e) => { setToast(e.message); return false; });
+  if (!state) return html`<p style="padding:24px">Loading…</p>`;
+  const right = state.views[other];
+  const people = state.people.filter((p) => p.id !== 'medha');
+  const now = STORY.find(([id]) => !state.story.includes(id))?.[0];
+  const count = Object.fromEntries(people.map((p) => [p.id, p.count]));
+  if (seen[other] !== count[other]) setSeen({ ...seen, [other]: count[other] });
+  return html`
+    <header class="top"><div class="title"><h1>One family, with a little help</h1></div><b>${day(state.today, { weekday: 'long', day: 'numeric', month: 'long' })}</b>
+      ${!state.story.includes('home') && html`<button onClick=${() => ask(post('fillIn'))}>Skip setup</button>`}
+      <button class="main" onClick=${() => { stop(); ask(post('nextDay')); }}>Next day</button><button onClick=${() => { stop(); world.current++; setSeen({}); ask(post('reset')); }}>Start over</button></header>
+    <main class="stage">
+      <section><div class="caption"><h2>Medha’s phone</h2></div><${Phone} key=${`m${world.current}`} v=${state.views.medha} state=${state} ask=${ask}/></section>
+      <aside class="guide"><div><h2>The story</h2><ol>${STORY.map(([id, text, hint]) => html`<li class=${state.story.includes(id) ? 'done' : id === now ? 'now' : ''}><span>${text}${id === now && hint && html`<small>${hint}</small>`}</span></li>`)}</ol></div>
+        <div class="services"><h3>Outside services</h3>
+          <label><input type="checkbox" checked=${state.use.groq} disabled=${!state.available.groq} onChange=${(e) => ask(post('use', { groq: e.target.checked }))}/><span>Groq, for better understanding<br/><small>${state.calls.groq} requests used${state.calls.groqFailed ? `, ${state.calls.groqFailed} failed` : ''}</small></span></label>
+          <label><input type="checkbox" checked=${state.use.sarvam} disabled=${!state.available.sarvam} onChange=${(e) => ask(post('use', { sarvam: e.target.checked }))}/><span>Sarvam voice, uses paid credits<br/><small>${state.calls.sarvam} requests used</small></span></label>
+          <small>When Sarvam is off, Chrome turns recordings into words using Google.</small></div></aside>
+      <section><div class="caption"><div class="people">${people.map((p) => html`<button aria-pressed=${p.id === other} onClick=${() => setOther(p.id)}>${p.name}${p.relation ? `, ${p.relation}` : ''}${p.id !== other && p.count > (seen[p.id] ?? 0) && html`<span class="dot" title="New"></span>`}</button>`)}</div></div>
+        ${right && html`<${Phone} key=${`${other}${world.current}`} two v=${right} state=${state} ask=${ask}/>`}</section>
+    </main>${toast && html`<div class="toast" role="alert">${toast}</div>`}`;
+}
+render(html`<${App}/>`, document.getElementById('app'));

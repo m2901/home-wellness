@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home: two phones</title>
+<style>
+  body { margin: 0; background: #E9E4DA; color: #2B2A27; font: 16px/1.45 -apple-system, system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; }
+  h1 { font-size: 20px; margin: 0; flex: 1; }
+  h2 { font-size: 18px; margin: 0; }
+  p { margin: 0; }
+  button { font: inherit; padding: 8px 14px; border-radius: 10px; border: 1px solid #A9A294; background: #fff; cursor: pointer; }
+  main { display: grid; grid-template-columns: 390px minmax(240px, 340px) 390px; gap: 28px; justify-content: center; padding: 0 24px 24px; }
+  section { min-width: 0; }
+  .who { min-height: 76px; }
+  iframe { width: 100%; height: min(760px, calc(100vh - 175px)); min-height: 520px; border: 8px solid #2B2A27; border-radius: 34px; box-sizing: border-box; background: #fff; }
+  .steps { max-height: min(760px, calc(100vh - 175px)); overflow: auto; }
+  .step { background: #fff; border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
+  .step p { margin-top: 6px; }
+  @media (max-width: 1130px) { main { grid-template-columns: 390px 390px; } .middle { grid-column: 1 / -1; grid-row: 2; } }
+  @media (max-width: 860px) { main { grid-template-columns: minmax(0, 390px); } .middle { grid-row: auto; } }
+</style>
+<header>
+  <h1>One family, two phones</h1>
+  <button id="reset">Start over</button>
+</header>
+<main>
+  <section>
+    <div class="who"><h2>Sunita’s phone (the mother)</h2><p>Start here. Press “Start chat”, agree, and answer by voice or typing.</p></div>
+    <iframe id="sunita" title="Sunita’s phone" allow="microphone; autoplay"></iframe>
+  </section>
+  <section class="middle">
+    <div class="who"><h2>What just happened</h2><p>Only this demo shows this part.</p></div>
+    <div class="steps" id="steps" aria-live="polite"></div>
+  </section>
+  <section>
+    <div class="who"><h2>Asha’s phone (the daughter)</h2><p>News and call suggestions appear here within 5 seconds.</p></div>
+    <iframe id="asha" title="Asha’s phone" allow="autoplay"></iframe>
+  </section>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  function openPhones() {
+    $('sunita').src = '/demo/phone';
+    $('asha').src = '{{ASHA}}/demo/phone';
+  }
+  let shown = -1;
+  async function refresh() {
+    try {
+      const { steps } = await (await fetch('/demo/steps')).json();
+      if (steps.length === shown) return;
+      shown = steps.length;
+      $('steps').replaceChildren(...(steps.length ? [...steps].reverse() : [{ title: 'Nothing yet', lines: ['Each answer Sunita gives is explained here.'] }]).map((s) => {
+        const box = document.createElement('div');
+        box.className = 'step';
+        const title = document.createElement('strong');
+        title.textContent = s.title;
+        box.append(title, ...s.lines.map((line) => Object.assign(document.createElement('p'), { textContent: line })));
+        return box;
+      }));
+    } catch { /* The server is restarting. */ }
+  }
+  $('reset').onclick = async () => {
+    await fetch('/demo/reset', { method: 'POST' });
+    openPhones();
+    refresh();
+  };
+  openPhones();
+  refresh();
+  setInterval(refresh, 1500);
+</script>
+</html>

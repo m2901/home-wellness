@@ -1,0 +1,674 @@
+import { randomUUID } from 'node:crypto';
+import { findDangers } from '../src/conversation/emergency-words.ts';
+import { factsFrom, type Analysis, type Brain } from './brain.ts';
+import { addDays, daysBetween, isDay, isRepeat, nextRepeat, nextYearly, REPEATS, showDay, type Day, type Repeat } from './dates.ts';
+import { retrieve, type Doc, type Hit, type Memory } from './memory.ts';
+import { isTopic, SAMPLE_ANSWERS, TOPIC_WORDS, TOPICS, type Question } from './topics.ts';
+import { draftTrack } from './tracks.ts';
+import { words } from './words.ts';
+
+export class Problem extends Error {}
+
+type Gender = 'male' | 'female' | '';
+type Person = {
+  id: string; phone: string; name: string; loggedIn: boolean;
+  /** What the butler speaks to this person. */
+  lang: 'en' | 'hi';
+  gender: Gender; birthday: Day | null; anniversary: Day | null;
+};
+type Relation = { owner: string; other: string; type: string; category: string };
+type Home = { id: string; name: string; owner: string; members: { id: string; status: 'accepted' | 'invited' | 'declined'; by: string }[] };
+type Choice = { id: string; label: string };
+/** What a card is about. Stays on the server. */
+type Ref =
+  | { type: 'details' }
+  | { type: 'ok'; key?: string }
+  | { type: 'checkin'; to: string }
+  | { type: 'contact'; to: string; topic: string; about: string; question?: Question }
+  | { type: 'reply'; conv: string }
+  | { type: 'topics'; to: string }
+  | { type: 'callnote'; to: string; topic: string };
+export type Item = {
+  id: string; day: Day; from: 'butler' | 'me' | string;
+  kind: 'text' | 'voice' | 'summary' | 'details' | 'callnote';
+  text: string;
+  /** Hindi wording for the voice, when the text is in Latin letters. */
+  speech?: string;
+  /** A real recording. A voice note without one is read out by the browser. */
+  audio?: string;
+  lines?: string[];
+  sources?: { text: string; source: string; day: Day | null }[];
+  choices?: Choice[]; picked?: string; urgent?: true;
+  /** How the helper looks while this is the latest news. */
+  mood?: 'happy' | 'concern';
+  sample?: string; ref?: Ref;
+};
+type Conversation = {
+  id: string; asker: string; teller: string; topic: string; about: string;
+  turns: { question: string; answer: string }[]; asked: string[]; question: Question | null; open: boolean;
+  learned: string[]; told: string[];
+  /** A wish or a hello: the reply is passed on, and nothing more is asked. */
+  plain: boolean;
+};
+/** A reminder with a date. With a person it offers to ask them; without one it just reminds. */
+type Track = { id: string; owner: string; who: string | null; name: string; question: string; repeat: Repeat; /** The date it was set for, which repeats count from. */ from: Day; next: Day | null };
+type Call = { id: string; from: string; to: string; topic: string; state: 'ringing' | 'connected' };
+
+/** Counts the first question. Keeps a chat from turning into an interview. */
+const MAX_QUESTIONS = 4;
+export const RELATIONS: Record<string, { category: string; gender: Gender }> = {
+  Father: { category: 'Family', gender: 'male' }, Mother: { category: 'Family', gender: 'female' },
+  Wife: { category: 'Family', gender: 'female' }, Husband: { category: 'Family', gender: 'male' },
+  Son: { category: 'Family', gender: 'male' }, Daughter: { category: 'Family', gender: 'female' },
+  Brother: { category: 'Family', gender: 'male' }, Sister: { category: 'Family', gender: 'female' },
+  Grandfather: { category: 'Family', gender: 'male' }, Grandmother: { category: 'Family', gender: 'female' },
+  Uncle: { category: 'Relatives', gender: 'male' }, Aunty: { category: 'Relatives', gender: 'female' }, Cousin: { category: 'Relatives', gender: '' },
+  Friend: { category: 'Friends', gender: '' }, Neighbour: { category: 'Friends', gender: '' },
+};
+const NICKNAMES: Record<string, string> = {
+  Father: 'father|dad|papa|pitaji|पापा|पिताजी', Mother: 'mother|mom|mum|mummy|maa|मम्मी|माँ|मां', Wife: 'wife|patni|biwi|पत्नी', Husband: 'husband|pati|पति',
+  Uncle: 'uncle|chacha|mama|अंकल|चाचा', Aunty: 'aunty|aunt|chachi|आंटी|चाची', Brother: 'brother|bhai|भाई', Sister: 'sister|behen|didi|बहन|दीदी',
+  Son: 'son|beta|बेटा', Daughter: 'daughter|beti|बेटी', Grandfather: 'grandfather|dadaji|nanaji|दादाजी|नानाजी', Grandmother: 'grandmother|dadi|nani|दादी|नानी',
+};
+/** Sample people. Medha's phone "contacts" are the other seven. */
+const PEOPLE: [id: string, name: string, phone: string][] = [
+  ['medha', 'Medha', '98000 00001'], ['suresh', 'Suresh Sharma', '98000 00002'], ['seema', 'Seema Sharma', '98000 00003'],
+  ['priya', 'Priya Sharma', '98000 00004'], ['anil', 'Anil Sharma', '98000 00005'], ['meena', 'Meena Sharma', '98000 00006'],
+  ['rohit', 'Rohit Verma', '98000 00007'], ['neha', 'Neha Gupta', '98000 00008'],
+];
+/** The helper's name, everywhere. */
+export const HELPER = 'Dobby';
+export const DEMO_CODE = '123456';
+
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+const short = (s: unknown, max: number) => (typeof s === 'string' ? s.trim().slice(0, max) : '');
+
+export type World = ReturnType<typeof createWorld>;
+
+export function createWorld(opts: { today: Day; brain: () => Brain }) {
+  let today = opts.today;
+  const people = new Map<string, Person>(PEOPLE.map(([id, name, phone]) => [id, {
+    id, name: id === 'medha' ? '' : name, phone, loggedIn: id !== 'medha', lang: id === 'medha' ? 'en' : 'hi', gender: '', birthday: null, anniversary: null,
+  }]));
+  const relations: Relation[] = [];
+  const homes: Home[] = [];
+  const feeds = new Map<string, Item[]>(PEOPLE.map(([id]) => [id, []]));
+  const conversations: Conversation[] = [];
+  const memories: Memory[] = [];
+  const tracks: Track[] = [];
+  const calls: Call[] = [];
+  /** Things a butler has already raised with someone, so nothing is said twice. */
+  const raised = new Set<string>();
+  const detailsDone = new Set<string>();
+  const thinking = new Map<string, number>();
+  const story = new Set<string>();
+  let focus = { person: 'suresh', seq: 0 };
+
+  const person = (id: unknown): Person => {
+    const p = typeof id === 'string' ? people.get(id) : undefined;
+    if (!p) throw new Problem('That person isn’t in this demo.');
+    return p;
+  };
+  const lookAt = (id: string) => { if (id !== 'medha') focus = { person: id, seq: focus.seq + 1 }; };
+  const t = (who: string, en: string, hi: string) => (person(who).lang === 'en' ? en : hi);
+  const relation = (owner: string, other: string) => relations.find((r) => r.owner === owner && r.other === other);
+  const first = (id: string) => person(id).name.split(' ')[0] || 'Someone';
+  /** "your father", "your uncle Anil", or just the name. */
+  function called(owner: string, other: string): string {
+    const r = relation(owner, other);
+    if (!r) return first(other);
+    const several = relations.filter((x) => x.owner === owner && x.type === r.type).length > 1;
+    const single = ['Father', 'Mother', 'Wife', 'Husband'].includes(r.type) && !several;
+    return `your ${r.type.toLowerCase()}${single ? '' : ` ${first(other)}`}`;
+  }
+  const connected = (a: string) => [...new Set(homes.filter((h) => h.members.some((m) => m.id === a && m.status === 'accepted'))
+    .flatMap((h) => h.members.filter((m) => m.status === 'accepted' && m.id !== a).map((m) => m.id)))];
+  function mustKnow(a: string, b: string) {
+    if (!connected(a).includes(b)) throw new Problem('You can only reach people who have joined your home.');
+  }
+
+  function push(who: string, item: Omit<Item, 'id' | 'day' | 'from'> & { from?: string }): Item {
+    const full: Item = { from: 'butler', ...item, id: randomUUID(), day: today };
+    feeds.get(who)!.push(full);
+    return full;
+  }
+  const waitingCard = (who: string) => feeds.get(who)!.find((i) => i.choices && !i.picked && i.ref?.type !== 'reply');
+
+  const contactChoices = (who: string, to: string, butler: boolean): Choice[] => [
+    { id: 'call', label: t(who, `Call ${first(to)}`, `${first(to)} ko call`) },
+    { id: 'voice', label: t(who, 'Voice note', 'Voice note') },
+    { id: 'message', label: t(who, 'Message', 'Message') },
+    ...(butler ? [{ id: 'butler', label: t(who, 'You ask for me', 'Aap pooch lijiye') }] : []),
+    { id: 'later', label: t(who, 'Not now', 'Abhi nahi') },
+  ];
+  function offerContact(who: string, to: string, text: string, o: { topic: string; about: string; question?: Question }) {
+    return push(who, { kind: 'text', text, choices: contactChoices(who, to, !!o.question), ref: { type: 'contact', to, ...o } });
+  }
+
+  // Reminders
+
+  function events(who: string) {
+    return [who, ...connected(who)].flatMap((id) => (['birthday', 'anniversary'] as const).flatMap((kind) => {
+      const date = person(id)[kind];
+      return date ? [{ id, kind, day: nextYearly(date, today) }] : [];
+    }));
+  }
+  const once = (key: string) => !raised.has(key) && !!raised.add(key);
+
+  /** Raises the most important thing that hasn't been raised, if any. */
+  function nextNudge(who: string): boolean {
+    // Everyone gives their own dates. Nobody can fill them in for someone else.
+    if (!detailsDone.has(who)) {
+      push(who, { kind: 'details', text: t(who, 'When are your birthday and anniversary? Your family will be reminded.', 'Aapki birthday aur anniversary kab hai? Main aapke parivaar ko yaad dila doonga.'),
+        choices: [{ id: 'save', label: 'Save' }, { id: 'later', label: 'Skip' }], ref: { type: 'details' } });
+      return true;
+    }
+    const upcoming = events(who);
+    for (const e of upcoming.filter((e) => e.day === today)) {
+      if (!once(`${who}:${e.kind}:${e.id}:${today}`)) continue;
+      const hi = e.kind === 'birthday' ? 'birthday' : 'shaadi ki saalgirah';
+      if (e.id === who) {
+        push(who, { kind: 'text', mood: 'happy', text: t(who, e.kind === 'birthday' ? 'Happy birthday!' : 'Happy anniversary!', e.kind === 'birthday' ? 'Janamdin mubarak ho!' : 'Saalgirah mubarak ho!') });
+        continue;
+      }
+      story.add('event');
+      offerContact(who, e.id, t(who, `Today, ${showDay(today)}, is ${called(who, e.id)}’s ${e.kind}! Call, or send a voice note?`, `Aaj, ${showDay(today)}, ${first(e.id)} ki ${hi} hai! Call karein ya voice note bhejein?`), { topic: 'wish', about: e.kind }).mood = 'happy';
+      return true;
+    }
+    for (const m of memories.filter((m) => m.owner === who && m.due && !m.reminded && m.due.day <= today)) {
+      m.reminded = true;
+      const when = m.due!.day === today ? t(who, `today, ${showDay(today)}`, `aaj, ${showDay(today)}`) : t(who, `on ${showDay(m.due!.day)}`, `${showDay(m.due!.day)} ko`);
+      if (m.about === who) {
+        push(who, { kind: 'text', text: t(who, `A reminder for ${when}: ${m.due!.what}.`, `Yaad dila doon, ${when}: ${m.due!.what}.`), choices: [{ id: 'later', label: t(who, 'Thanks', 'Theek hai') }], ref: { type: 'ok' } });
+      } else {
+        story.add('reminder');
+        offerContact(who, m.about, t(who, `${cap(called(who, m.about))}’s ${m.due!.what} ${m.due!.day === today ? 'is' : 'was'} due ${when}. Do you want to ask about it?`, `${first(m.about)}: ${m.due!.what}, ${when}. Poochna chahenge?`),
+          { topic: m.topic, about: m.due!.what, question: m.due!.question ?? { id: 'due', text: `${cap(m.due!.what)}: kya hua?` } }).mood = m.topic === 'health' ? 'concern' : undefined;
+      }
+      return true;
+    }
+    for (const s of tracks.filter((s) => s.owner === who && s.next && s.next <= today)) {
+      const on = s.next!;
+      s.next = nextRepeat(s.from, s.repeat, today);
+      story.add('trackAsked');
+      const when = on === today ? t(who, `today, ${showDay(on)}`, `aaj, ${showDay(on)}`) : showDay(on);
+      if (!s.who) {
+        push(who, { kind: 'text', text: t(who, `A reminder for ${when}: ${s.name}.`, `Yaad dila doon, ${when}: ${s.name}.`), choices: [{ id: 'later', label: t(who, 'Done', 'Ho gaya') }], ref: { type: 'ok' } });
+        return true;
+      }
+      offerContact(who, s.who, t(who, `A reminder for ${when}: ask ${called(who, s.who)} about ${s.name}. How would you like to do it?`, `Yaad dila doon, ${when}: ${first(s.who)} se “${s.name}” ke baare mein poochna hai. Kaise poochein?`),
+        { topic: 'track', about: s.name, question: { id: 'track', text: s.question } });
+      return true;
+    }
+    for (const e of upcoming.filter((e) => e.id !== who && e.day > today && daysBetween(today, e.day) <= 3)) {
+      if (!once(`${who}:soon:${e.kind}:${e.id}:${e.day}`)) continue;
+      push(who, { kind: 'text', text: t(who, `${cap(called(who, e.id))}’s ${e.kind} is on ${showDay(e.day)}. I’ll remind you that day.`, `${showDay(e.day)} ko ${first(e.id)} ki ${e.kind === 'birthday' ? 'birthday' : 'saalgirah'} hai. Main us din yaad dila doonga.`) });
+    }
+    return false;
+  }
+
+  /** "Should I talk to your father and ask about his day?" */
+  function offerCheckIn(who: string): boolean {
+    const lastTalk = (id: string) => conversations.findLastIndex((c) => c.asker === who && c.teller === id && !c.plain);
+    const to = connected(who).filter((id) => !raised.has(`${who}:checkin:${id}:${today}`)).sort((a, b) => lastTalk(a) - lastTalk(b))[0];
+    if (!to) return false;
+    raised.add(`${who}:checkin:${to}:${today}`);
+    const last = memories.findLast((m) => m.owner === who && m.about === to && m.day < today);
+    const name = called(who, to);
+    push(who, { kind: 'text', text: t(who, `${last ? `Last time I noted about ${name}: ${last.en}. ` : ''}Should I talk to ${name} and ask about ${{ male: 'his', female: 'her', '': 'their' }[person(to).gender]} day?`,
+      `Kya main ${first(to)} se baat karke unka haal pooch loon?`),
+    choices: [{ id: 'yes', label: t(who, 'Yes, please ask', 'Haan, pooch lijiye') }, { id: 'later', label: t(who, 'Not now', 'Abhi nahi') }], ref: { type: 'checkin', to } });
+    return true;
+  }
+
+  const hasHome = (who: string) => homes.some((h) => h.owner === who);
+  function advance(who: string) {
+    if (!connected(who).length || waitingCard(who) || conversations.some((c) => c.asker === who && c.open && !c.plain)) return;
+    if (nextNudge(who) || !hasHome(who)) return;
+    // One offer a day. More only when asked for.
+    if (once(`${who}:daily:${today}`)) offerCheckIn(who);
+  }
+
+  // Conversations
+
+  /** Every message to another person passes through here, and only after its sender chose to send it. */
+  function startConversation(asker: string, teller: string, o: { topic: string; about: string; question?: Question; note?: { text: string; audio?: string; voice: boolean } }) {
+    mustKnow(asker, teller);
+    // One at a time per pair, so an answer can't land in the wrong chat.
+    for (const c of conversations) if (c.asker === asker && c.teller === teller && c.open) closeCards(c);
+    const plain = o.topic === 'wish' || o.topic === 'free';
+    const question = o.note ? { id: o.question?.id ?? o.topic, text: o.note.text } : o.question!;
+    const c: Conversation = { id: randomUUID(), asker, teller, topic: o.topic, about: o.about, turns: [], asked: [question.id], question, open: true, learned: [], told: [], plain };
+    conversations.push(c);
+    const name = first(asker);
+    if (o.note) {
+      push(teller, { from: asker, kind: o.note.voice ? 'voice' : 'text', text: o.note.text, audio: o.note.audio });
+      askTeller(c, t(teller, `${name} sent you this. Would you like to call, or reply?`, `${name} ne yeh bheja hai. Call karenge, ya jawaab bhejenge?`), undefined, false);
+    } else {
+      const intro = o.topic === 'day' ? [`${name} is asking about your day.`, `${name} ne aapke din ke baare mein poocha hai.`] : [`${name} is asking about ${isTopic(o.topic) ? o.about.replace('their', 'your') : o.about}.`, `${name} ka ek sawaal hai.`];
+      askTeller(c, `${t(teller, intro[0], intro[1])} ${question.text}`, question.speech && `${name} ने पूछा है। ${question.speech}`, true);
+    }
+    lookAt(teller);
+    return c;
+  }
+  function askTeller(c: Conversation, text: string, speech: string | undefined, voice: boolean) {
+    const q = c.question!;
+    push(c.teller, { kind: voice ? 'voice' : 'text', text, speech, choices: contactChoices(c.teller, c.asker, false), ref: { type: 'reply', conv: c.id },
+      sample: SAMPLE_ANSWERS[q.id] ?? SAMPLE_ANSWERS[c.topic] ?? 'Sab theek hai, bas itna hi' });
+  }
+  function closeCards(c: Conversation) {
+    c.open = false;
+    for (const i of feeds.get(c.teller)!) if (i.ref?.type === 'reply' && i.ref.conv === c.id && i.choices && !i.picked) i.picked = 'closed';
+  }
+
+  function remember(owner: string, about: string, facts: Analysis['facts'], source: string): Memory[] {
+    return facts.map((f) => {
+      const m: Memory = { id: randomUUID(), owner, about, topic: f.topic, en: f.en, hi: f.hi, source, day: today, due: f.due, reminded: false };
+      memories.push(m);
+      return m;
+    });
+  }
+
+  async function answered(c: Conversation, text: string, audio: string | undefined, voice: boolean) {
+    push(c.asker, { from: c.teller, mood: 'happy', kind: voice ? 'voice' : 'text', text: text || '(No words were picked up. Play it to listen.)', audio });
+    story.add('reply');
+    if (!text) return finish(c);
+    c.turns.push({ question: c.question!.text, answer: text });
+
+    if (findDangers(text).length) {
+      remember(c.asker, c.teller, factsFrom(text, c.topic, today), text).forEach((m) => c.learned.push(m.id));
+      push(c.teller, { kind: 'text', urgent: true, mood: 'concern', text: t(c.teller, 'If you need help now, call 112. I’ve told ' + first(c.asker) + ' to call you.', `Turant madad chahiye toh 112 par call karein. Maine ${first(c.asker)} ko call karne ko kaha hai.`) });
+      push(c.asker, { kind: 'text', urgent: true, mood: 'concern', text: t(c.asker, `This may be serious. Please call ${called(c.asker, c.teller)} now.`, `Yeh gambhir ho sakta hai. ${first(c.teller)} ko abhi call karein.`),
+        choices: contactChoices(c.asker, c.teller, false), ref: { type: 'contact', to: c.teller, topic: 'health', about: 'how they are' } });
+      closeCards(c);
+      return;
+    }
+
+    const known = search(c.asker, `${c.about} ${text}`, c.teller);
+    thinking.set(c.asker, (thinking.get(c.asker) ?? 0) + 1);
+    let analysis: Analysis;
+    try {
+      analysis = await opts.brain().analyse({ topic: c.topic, about: c.about, today, turns: c.turns, asked: c.asked, known });
+    } finally {
+      thinking.set(c.asker, thinking.get(c.asker)! - 1);
+    }
+    remember(c.asker, c.teller, analysis.facts, text).forEach((m) => c.learned.push(m.id));
+    remember(c.teller, c.teller, analysis.facts, text).forEach((m) => c.told.push(m.id));
+    if (!c.open) return;
+    if (c.plain || !analysis.next || c.turns.length >= MAX_QUESTIONS) return finish(c);
+    c.question = analysis.next;
+    c.asked.push(analysis.next.id);
+    story.add('followup');
+    push(c.asker, { kind: 'text', text: t(c.asker, `I’m asking one more thing: “${c.question.text}”`, `Maine yeh bhi poocha: “${c.question.text}”`) });
+    askTeller(c, `${t(c.teller, `For ${first(c.asker)}:`, `${first(c.asker)} ke liye:`)} ${c.question.text}`, c.question.speech, true);
+  }
+
+  function finish(c: Conversation) {
+    closeCards(c);
+    const learned = memories.filter((m) => c.learned.includes(m.id));
+    const told = memories.filter((m) => c.told.includes(m.id));
+    if (told.length) push(c.teller, { kind: 'summary', text: t(c.teller, `Thank you. ${first(c.asker)} now knows:`, `Dhanyavaad. ${first(c.asker)} ko yeh bata diya hai:`), lines: told.map((m) => t(c.teller, m.en, m.hi)) });
+    else push(c.teller, { kind: 'text', text: t(c.teller, `Thank you. I’ve sent it to ${first(c.asker)}.`, `Dhanyavaad. ${first(c.asker)} tak pahuncha diya hai.`) });
+    if (learned.length) {
+      story.add('summary');
+      push(c.asker, { kind: 'summary', mood: learned.some((m) => m.topic === 'health' && m.due) ? 'concern' : 'happy', text: t(c.asker, `Saved about ${called(c.asker, c.teller)}:`, `${first(c.teller)} ke baare mein yaad rakha:`), lines: learned.map((m) => t(c.asker, m.en, m.hi)) });
+    }
+    if (!c.plain && c.turns.length) offerTopics(c.asker, c.teller);
+    advance(c.asker);
+  }
+
+  function offerTopics(who: string, to: string) {
+    const asked = new Set(conversations.filter((c) => c.asker === who && c.teller === to).slice(-6).map((c) => (c.topic === 'track' ? c.about : c.topic)));
+    const choices = [
+      ...tracks.filter((s) => s.owner === who && s.who === to && !asked.has(s.name)).map((s) => ({ id: `track:${s.id}`, label: cap(s.name) })),
+      ...Object.entries(TOPICS).filter(([id]) => id !== 'day' && !asked.has(id)).map(([id, topic]) => ({ id, label: topic.label })),
+    ];
+    if (!choices.length) return;
+    push(who, { kind: 'text', text: t(who, `That’s all on this. Do you want to ask ${called(who, to)} about something else?`, `Itni hi baat thi. ${first(to)} se kuch aur poochna hai?`),
+      choices: [...choices, { id: 'later', label: t(who, 'No, that’s all', 'Nahi, bas') }], ref: { type: 'topics', to } });
+  }
+
+  // Remembering and answering (RAG)
+
+  /** Everything this person's butler may use: their own notes, plus dates of people in their homes. */
+  function docs(who: string): Doc[] {
+    return [
+      ...memories.filter((m) => m.owner === who).map((m) => ({ id: m.id, owner: who, about: m.about, text: m.about === who ? t(who, m.en, m.hi) : `${first(m.about)}: ${t(who, m.en, m.hi)}`, source: m.source, day: m.day })),
+      ...events(who).map((e) => ({ id: `${e.kind}:${e.id}`, owner: who, about: e.id, text: `${first(e.id)}’s ${e.kind} is on ${showDay(e.day)}`, source: 'Family dates', day: null })),
+      ...tracks.filter((s) => s.owner === who && s.next).map((s) => ({ id: s.id, owner: who, about: s.who ?? who, text: `${s.who ? `Ask ${first(s.who)} about ${s.name}` : s.name}: ${showDay(s.next!)}`, source: 'Tracks', day: null })),
+    ];
+  }
+  const search = (who: string, text: string, about: string | null): Hit[] => retrieve(docs(who), { owner: who, text, about });
+
+  /** Every way someone might be called: "Suresh", "papa", "पापा". */
+  function namesFor(who: string, id: string): string {
+    const type = relation(who, id)?.type;
+    return [first(id), ...(type ? [NICKNAMES[type] ?? type] : [])].join('|');
+  }
+  const mentioned = (who: string, text: string) => connected(who).find((id) => words(namesFor(who, id)).test(text)) ?? null;
+
+  /** What a spoken or typed reminder means. Nothing is saved until the person checks it. */
+  function draft(who: string, input: unknown) {
+    const text = short(input, 500);
+    if (!text) throw new Problem('I couldn’t make out any words. Type them instead.');
+    const to = mentioned(who, text);
+    return { who: to ?? '', ...draftTrack(text, today, to ? new RegExp(namesFor(who, to)) : null) };
+  }
+
+  async function chat(who: string, text: string) {
+    push(who, { from: 'me', kind: 'text', text });
+    if (findDangers(text).length) {
+      push(who, { kind: 'text', urgent: true, mood: 'concern', text: t(who, 'If someone needs help now, call 112. I’m not an emergency service.', 'Turant madad chahiye toh 112 par call karein. Main emergency service nahi hoon.') });
+      return;
+    }
+    const to = mentioned(who, text);
+    const wantsReminder = words('remind|yaad dila\\p{L}*|याद दिला\\p{L}*').test(text);
+    if (wantsReminder) {
+      const d = draft(who, text);
+      if (!d.name) return void push(who, { kind: 'text', text: t(who, 'What should I remind you about, and on which date?', 'Kya yaad dilana hai, aur kis tareekh ko?') });
+      return addTrack(who, d);
+    }
+    if (to && words('ask|pooch\\p{L}*|puch\\p{L}*|call|phone|talk|baat|message|voice note|tell|bol\\p{L}*|पूछ[\\p{L}\\p{M}]*|कॉल|बात').test(text)) {
+      const topic = Object.entries(TOPIC_WORDS).find(([, re]) => re.test(text))?.[0];
+      const custom = /\b(?:about|if|whether|kya)\b\s+(.{3,100})/i.exec(text)?.[1];
+      const about = topic && isTopic(topic) ? TOPICS[topic].en : custom ?? 'their day';
+      const question: Question = topic && isTopic(topic) ? TOPICS[topic].ask : custom ? { id: 'custom', text: `${cap(custom.replace(/[?.]$/, ''))}?` } : TOPICS.day.ask;
+      offerContact(who, to, t(who, `Sure. How would you like to reach ${called(who, to)}?`, `Zaroor. ${first(to)} se kaise baat karein?`), { topic: topic ?? (custom ? 'custom' : 'day'), about, question });
+      return;
+    }
+    const isQuestion = /[?？]/.test(text) || words('what|when|who|how|did|does|is|has|which|tell me|kab|kya|kaun|kaise|kaisa|kaisi|batao|कब|क्या|कौन|कैसे|कैसा|कैसी|बताओ').test(text);
+    if (!isQuestion) {
+      const facts = factsFrom(text, 'note', today);
+      if (!facts.length) return void push(who, { kind: 'text', text: t(who, 'Noted.', 'Theek hai.') });
+      remember(who, to ?? who, facts, text);
+      return void push(who, { kind: 'summary', text: t(who, 'I’ll remember:', 'Yaad rakhunga:'), lines: facts.map((f) => t(who, f.en, f.hi)) });
+    }
+    const hits = search(who, text, to);
+    if (!hits.length) {
+      if (to) offerContact(who, to, t(who, `I don’t know that yet. Do you want to ask ${called(who, to)}?`, `Yeh mujhe abhi nahi pata. ${first(to)} se poochein?`), { topic: 'custom', about: 'something', question: { id: 'custom', text } });
+      else push(who, { kind: 'text', text: t(who, 'I don’t know that yet.', 'Yeh mujhe abhi nahi pata.') });
+      return;
+    }
+    story.add('ask');
+    thinking.set(who, (thinking.get(who) ?? 0) + 1);
+    try {
+      const answer = await opts.brain().answer({ question: text, today, hits });
+      push(who, { kind: 'text', text: answer, sources: hits.map((h) => ({ text: h.text, source: h.source, day: h.day })) });
+    } finally {
+      thinking.set(who, thinking.get(who)! - 1);
+    }
+  }
+
+  // Cards
+
+  type Input = { text?: unknown; audio?: unknown; birthday?: unknown; anniversary?: unknown; gender?: unknown };
+  async function act(who: string, itemId: string, choice: string, input: Input = {}) {
+    const item = feeds.get(person(who).id)!.find((i) => i.id === itemId);
+    if (!item?.ref || !item.choices) throw new Problem('That card is no longer there.');
+    if (item.picked) throw new Problem('That one is already answered.');
+    if (!item.choices.some((c) => c.id === choice)) throw new Problem('That isn’t one of the choices.');
+    const ref = item.ref;
+    const text = short(input.text, 1000);
+    const audio = typeof input.audio === 'string' ? input.audio : undefined;
+    if ((choice === 'voice' || choice === 'message' || choice === 'note') && !text && !audio) throw new Problem('Say or type something first.');
+    if (ref.type === 'details' && choice === 'save') saveDetails(who, input);
+
+    item.picked = choice;
+    if (choice === 'later' && ref.type !== 'reply') {
+      if (ref.type === 'details') detailsDone.add(who);
+      return advance(who);
+    }
+    switch (ref.type) {
+      case 'details': return advance(who);
+      case 'ok': return advance(who);
+      case 'checkin': {
+        story.add('checkin');
+        startConversation(who, ref.to, { topic: 'day', about: TOPICS.day.en, question: TOPICS.day.ask });
+        push(who, { kind: 'text', text: t(who, `Done. I’ve sent ${called(who, ref.to)} a voice note. I’ll bring you the reply.`, `${first(ref.to)} ko voice note bhej diya hai. Jawaab aate hi bataunga.`) });
+        return;
+      }
+      case 'topics': {
+        story.add('topic');
+        const track = tracks.find((s) => `track:${s.id}` === choice);
+        const topic = isTopic(choice) ? TOPICS[choice] : null;
+        const name = topic ? topic.en : track!.name;
+        offerContact(who, ref.to, t(who, `Do you want to call ${called(who, ref.to)}, or send a voice message about ${name.replace(/^their /, '')}?`, `${first(ref.to)} ko call karein, ya voice note bhejein?`),
+          { topic: topic ? choice : 'track', about: name, question: topic ? topic.ask : { id: 'track', text: track!.question } });
+        return;
+      }
+      case 'contact': {
+        if (choice === 'call') return void startCall(who, ref.to, ref.topic);
+        const note = choice === 'butler' ? undefined : { text, audio, voice: choice === 'voice' };
+        startConversation(who, ref.to, { topic: ref.topic, about: ref.about, question: ref.question, note });
+        if (note) push(who, { from: 'me', kind: note.voice ? 'voice' : 'text', text, audio });
+        push(who, { kind: 'text', text: t(who, `Sent to ${called(who, ref.to)}.`, `${first(ref.to)} ko bhej diya.`) });
+        return advance(who);
+      }
+      case 'reply': {
+        const c = conversations.find((x) => x.id === ref.conv)!;
+        if (choice === 'later') {
+          closeCards(c);
+          push(c.asker, { kind: 'text', text: t(c.asker, `${cap(called(c.asker, c.teller))} can’t answer right now.`, `${first(c.teller)} abhi jawaab nahi de paa rahe.`) });
+          return advance(c.asker);
+        }
+        if (choice === 'call') {
+          closeCards(c);
+          return void startCall(who, c.asker, c.topic);
+        }
+        push(who, { from: 'me', kind: choice === 'voice' ? 'voice' : 'text', text, audio });
+        return answered(c, text, audio, choice === 'voice');
+      }
+      case 'callnote': {
+        const facts = factsFrom(text, ref.topic, today);
+        remember(who, ref.to, facts, text);
+        if (facts.length) push(who, { kind: 'summary', text: t(who, `Saved about ${called(who, ref.to)}:`, 'Yaad rakha:'), lines: facts.map((f) => t(who, f.en, f.hi)) });
+        return advance(who);
+      }
+    }
+  }
+
+  /** Only ever about the person themself. */
+  function saveDetails(who: string, input: Input) {
+    const p = person(who);
+    for (const key of ['birthday', 'anniversary'] as const) {
+      const value = input[key];
+      if (value && (!isDay(value) || value > today || value < '1900-01-01')) throw new Problem(`Check the ${key} date. It can’t be in the future.`);
+    }
+    if (input.birthday !== undefined) p.birthday = (input.birthday as string) || null;
+    if (input.anniversary !== undefined) p.anniversary = (input.anniversary as string) || null;
+    if (input.gender === 'male' || input.gender === 'female' || input.gender === '') p.gender = input.gender;
+    detailsDone.add(who);
+    story.add('details');
+    // A date saved today may be today's birthday.
+    for (const id of connected(who)) advance(id);
+  }
+
+  // Calls. Only ever started by a person pressing Call.
+
+  function startCall(from: string, to: string, topic: string) {
+    mustKnow(from, to);
+    if (calls.some((c) => [c.from, c.to].some((p) => p === from || p === to))) throw new Problem('One of you is already on a call.');
+    calls.push({ id: randomUUID(), from, to, topic, state: 'ringing' });
+    lookAt(from === 'medha' ? to : from);
+  }
+  function call(who: string, action: string) {
+    const i = calls.findIndex((c) => c.from === who || c.to === who);
+    const c = calls[i];
+    if (!c) return;
+    if (action === 'accept' && c.to === who) { c.state = 'connected'; return; }
+    calls.splice(i, 1);
+    if (c.state === 'connected') {
+      push(c.from, { kind: 'callnote', text: t(c.from, `How did the call with ${called(c.from, c.to)} go? Tell me anything I should remember.`, `${first(c.to)} se kya baat hui? Kuch yaad rakhna hai?`),
+        choices: [{ id: 'note', label: t(c.from, 'Save', 'Save') }, { id: 'later', label: t(c.from, 'Nothing', 'Kuch nahi') }], ref: { type: 'callnote', to: c.to, topic: c.topic } });
+    } else if (who === c.to) {
+      offerContact(c.from, c.to, t(c.from, `${cap(called(c.from, c.to))} couldn’t pick up. Send a voice note instead?`, `${first(c.to)} call nahi utha paaye. Voice note bhejein?`), { topic: 'free', about: 'the call' });
+    } else advance(c.from);
+  }
+
+  // Homes and people
+
+  function login(phone: unknown, code: unknown, name: unknown) {
+    const p = [...people.values()].find((x) => x.phone.replace(/\s/g, '') === short(phone, 20).replace(/\D/g, '').slice(-10));
+    if (!p || p.id !== 'medha') throw new Problem('In this demo, log in as Medha with 98000 00001.');
+    if (code !== DEMO_CODE) throw new Problem(`That code isn’t right. The demo code is ${DEMO_CODE}.`);
+    if (!short(name, 40)) throw new Problem(`What should ${HELPER} call you?`);
+    p.name = short(name, 40);
+    p.loggedIn = true;
+    story.add('login');
+  }
+  function createHome(who: string, name: unknown) {
+    if (!short(name, 40)) throw new Problem('Give your home a name.');
+    const home: Home = { id: randomUUID(), name: short(name, 40), owner: who, members: [{ id: who, status: 'accepted', by: who }] };
+    homes.push(home);
+    story.add('home');
+    return home.id;
+  }
+  function invite(who: string, homeId: unknown, to: unknown, type: unknown) {
+    const home = homes.find((h) => h.id === homeId && h.members.some((m) => m.id === who && m.status === 'accepted'));
+    if (!home) throw new Problem('That home isn’t yours.');
+    const kind = typeof type === 'string' && Object.hasOwn(RELATIONS, type) ? RELATIONS[type] : null;
+    if (!kind) throw new Problem('Choose how you’re related.');
+    const p = person(to);
+    if (p.id === who) throw new Problem('You’re already in this home.');
+    const member = home.members.find((m) => m.id === p.id);
+    if (member && member.status !== 'declined') throw new Problem(`${first(p.id)} is already in this home or invited.`);
+    if (member) Object.assign(member, { status: 'invited', by: who });
+    else home.members.push({ id: p.id, status: 'invited', by: who });
+    const r = relation(who, p.id);
+    if (r) Object.assign(r, { type, category: kind.category });
+    else relations.push({ owner: who, other: p.id, type: type as string, category: kind.category });
+    p.gender ||= kind.gender;
+    story.add('invite');
+    lookAt(p.id);
+  }
+  function respond(who: string, homeId: unknown, accept: unknown) {
+    const home = homes.find((h) => h.id === homeId);
+    const member = home?.members.find((m) => m.id === who && m.status === 'invited');
+    if (!home || !member) throw new Problem('That invitation is no longer open.');
+    member.status = accept === true ? 'accepted' : 'declined';
+    if (accept !== true) return void push(member.by, { kind: 'text', text: `${cap(called(member.by, who))} said no to joining ${home.name}.` });
+    story.add('accept');
+    push(who, { kind: 'text', text: t(who, `Welcome to ${home.name}. I’m ${HELPER}.`, `${home.name} mein aapka swagat hai. Main ${HELPER} hoon.`) });
+    push(member.by, { kind: 'text', mood: 'happy', text: `${cap(called(member.by, who))} has joined ${home.name}.` });
+    advance(member.by);
+    advance(who);
+  }
+  function addTrack(who: string, input: { who?: unknown; name?: unknown; question?: unknown; date?: unknown; repeat?: unknown }) {
+    const other = input.who ? person(input.who).id : null;
+    if (other) mustKnow(who, other);
+    const name = short(input.name, 80);
+    if (!name) throw new Problem('What is the reminder about?');
+    checkDate(input.date);
+    if (!isRepeat(input.repeat)) throw new Problem('Choose how often.');
+    const track: Track = { id: randomUUID(), owner: who, who: other, name, question: short(input.question, 150) || `${cap(name)}: kya chal raha hai?`, repeat: input.repeat, from: input.date, next: input.date };
+    tracks.push(track);
+    story.add('track');
+    const often = track.repeat === 'once' ? '' : `, ${REPEATS[track.repeat]}`;
+    const what = other ? t(who, `ask ${called(who, other)} about ${name}`, `${first(other)} se “${name}” ke baare mein poochna`) : name;
+    push(who, { kind: 'text', text: t(who, `Reminder set for ${showDay(input.date)}${often}: ${what}.`, `${showDay(input.date)}${often}, yaad dila doonga: ${what}.`) });
+    advance(who);
+  }
+  function checkDate(date: unknown): asserts date is Day {
+    if (!isDay(date)) throw new Problem('Choose a date.');
+    if (date < today) throw new Problem('That date has passed. Choose today or later.');
+  }
+  /** Everything with a date ahead, soonest first. */
+  function upcoming(who: string) {
+    return [
+      ...tracks.filter((s) => s.owner === who && s.next).map((s) => ({ id: s.id, kind: 'track' as const, date: s.next!, text: s.who ? `Ask ${first(s.who)} about ${s.name}` : cap(s.name), repeat: REPEATS[s.repeat] as string })),
+      ...memories.filter((m) => m.owner === who && m.due && !m.reminded).map((m) => ({ id: m.id, kind: 'note' as const, date: m.due!.day, text: `${m.about === who ? '' : `${first(m.about)}: `}${m.due!.what}`, repeat: 'once' })),
+      ...events(who).filter((e) => e.id !== who).map((e) => ({ id: `${e.kind}:${e.id}`, kind: 'family' as const, date: e.day, text: `${first(e.id)}’s ${e.kind}`, repeat: 'every year' })),
+    ].sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  return {
+    login, createHome, invite, respond, act, chat, call, addTrack,
+    draft,
+    saveDetails(who: string, input: Input) { saveDetails(who, input); advance(who); },
+    moveReminder(who: string, id: unknown, date: unknown) {
+      checkDate(date);
+      const track = tracks.find((s) => s.owner === who && s.id === id && s.next);
+      const note = memories.find((m) => m.owner === who && m.id === id && m.due && !m.reminded);
+      if (track) track.from = track.next = date;
+      else if (note) note.due = { ...note.due!, day: date };
+      else throw new Problem('That reminder is no longer there.');
+      advance(who);
+    },
+    removeTrack(who: string, id: unknown) {
+      const i = tracks.findIndex((s) => s.owner === who && s.id === id);
+      if (i >= 0) tracks.splice(i, 1);
+    },
+    forget(who: string, id: unknown) {
+      const i = memories.findIndex((m) => m.owner === who && m.id === id);
+      if (i >= 0) memories.splice(i, 1);
+    },
+    setLang(who: string, lang: unknown) { person(who).lang = lang === 'en' ? 'en' : 'hi'; },
+    contact(who: string, to: string) {
+      mustKnow(who, to);
+      offerContact(who, to, t(who, `How would you like to reach ${called(who, to)}?`, `${first(to)} se kaise baat karein?`), { topic: 'free', about: 'a hello' });
+    },
+    /** "Anything for me?" */
+    whatsNext(who: string) {
+      if (waitingCard(who)) return void push(who, { kind: 'text', text: t(who, 'There’s still a card above waiting for you.', 'Upar ek card aapka intezaar kar raha hai.') });
+      if (!nextNudge(who) && !offerCheckIn(who)) push(who, { kind: 'text', text: t(who, 'Nothing more for today.', 'Aaj ke liye bas itna hi.') });
+    },
+    nextDay() {
+      today = addDays(today, 1);
+      story.add('nextDay');
+      // Yesterday's open cards and chats lapse.
+      for (const c of conversations) if (c.open) closeCards(c);
+      for (const [who, feed] of feeds) {
+        for (const i of feed) if (i.choices && !i.picked && i.ref?.type !== 'details') i.picked = 'closed';
+        advance(who);
+      }
+    },
+    /** Skips onboarding: the family from the brief, with the uncle's birthday today. */
+    fillIn() {
+      if (homes.length) throw new Problem('A home already exists. Press “Start over” first.');
+      login('9800000001', DEMO_CODE, 'Medha');
+      const home = createHome('medha', 'Sharmas');
+      const family: [string, string, string, string][] = [
+        ['suresh', 'Father', '1958-03-14', '1985-02-10'], ['seema', 'Mother', '1962-08-02', '1985-02-10'], ['priya', 'Wife', '1994-11-20', '2020-12-12'],
+        ['anil', 'Uncle', `1965${today.slice(4)}`, '1992-05-05'], ['meena', 'Aunty', '1968-07-09', '1992-05-05'],
+      ];
+      for (const [id, type, birthday, anniversary] of family) {
+        invite('medha', home, id, type);
+        Object.assign(person(id), { birthday: isDay(birthday) ? birthday : '1965-02-28', anniversary });
+        detailsDone.add(id);
+        homes[0].members.find((m) => m.id === id)!.status = 'accepted';
+        push(id, { kind: 'text', text: `Sharmas mein aapka swagat hai. Main ${HELPER} hoon.` });
+      }
+      Object.assign(person('medha'), { birthday: '1993-04-18', anniversary: '2020-12-12' });
+      detailsDone.add('medha');
+      for (const s of ['accept', 'details']) story.add(s);
+      for (const id of people.keys()) advance(id);
+      lookAt('suresh');
+    },
+    ownsAudio: (who: string, audio: string) => feeds.get(who)?.some((i) => i.audio === audio) ?? false,
+    item: (who: string, id: string) => feeds.get(who)?.find((i) => i.id === id),
+    overview: () => ({ today, helper: HELPER, focus, story: [...story], people: PEOPLE.map(([id]) => ({ id, name: first(id), relation: relation('medha', id)?.type ?? null, count: feeds.get(id)!.length })) }),
+    view(who: string) {
+      const me = person(who);
+      const ongoing = calls.find((c) => c.from === who || c.to === who);
+      return {
+        me, today, homes: homes.filter((h) => h.members.some((m) => m.id === who && m.status === 'accepted')).map((h) => ({
+          id: h.id, name: h.name, members: h.members.filter((m) => m.status !== 'declined' || h.owner === who).map((m) => ({
+            id: m.id, status: m.status, name: person(m.id).name, relation: relation(who, m.id)?.type ?? null, category: relation(who, m.id)?.category ?? null,
+            gender: person(m.id).gender, ...(m.status === 'accepted' ? { birthday: person(m.id).birthday, anniversary: person(m.id).anniversary } : {}),
+          })),
+        })),
+        invitations: homes.filter((h) => h.members.some((m) => m.id === who && m.status === 'invited')).map((h) => {
+          const by = h.members.find((m) => m.id === who)!.by;
+          return { id: h.id, name: h.name, by: first(by) };
+        }),
+        feed: feeds.get(who)!.map(({ ref, ...i }) => ({ ...i, kindOfCard: ref?.type, fromName: people.has(i.from) ? first(i.from) : undefined })),
+        memories: memories.filter((m) => m.owner === who).map((m) => ({ id: m.id, about: m.about, name: m.about === who ? 'You' : first(m.about), text: t(who, m.en, m.hi), source: m.source, day: m.day, due: m.due?.day ?? null })),
+        tracks: tracks.filter((s) => s.owner === who).map((s) => ({ ...s, whoName: s.who && first(s.who) })),
+        upcoming: upcoming(who),
+        contacts: PEOPLE.filter(([id]) => id !== who && id !== 'medha').map(([id, name, phone]) => ({ id, name, phone })),
+        call: ongoing ? { state: ongoing.state, mine: ongoing.from === who, name: first(ongoing.from === who ? ongoing.to : ongoing.from) } : null,
+        thinking: (thinking.get(who) ?? 0) > 0,
+      };
+    },
+  };
+}
