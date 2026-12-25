@@ -1,31 +1,41 @@
 /**
  * The butler demo: two phones on one page. Runs only on this computer, keeps
- * everything in memory, and uses no outside service until a switch is turned on.
+ * everything in memory. With a Sarvam key it uses Sarvam; the switches on the page,
+ * or BUTLER_FREE=1, turn that off.
  */
 import { randomUUID } from 'node:crypto';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
-import { createGroq } from '../src/llm/groq.ts';
+import { LlmError } from '../src/llm/llm.ts';
+import { createSarvamEmbed, createSarvamLlm, createSarvamYesNo } from '../src/llm/sarvam.ts';
 import { createSarvamStt, createSarvamTts } from '../src/voice/sarvam.ts';
 import type { Audio } from '../src/voice/voice.ts';
-import { simpleBrain, smartBrain } from './brain.ts';
+import { sarvamBrain, simpleBrain } from './brain.ts';
 import { REPEATS } from './dates.ts';
 import { createWorld, Problem, RELATIONS } from './world.ts';
 
-const { GROQ_API_KEY, GROQ_MODEL, SARVAM_API_KEY, SARVAM_SPEAKER } = process.env;
+const { SARVAM_API_KEY, SARVAM_SPEAKER, BUTLER_FREE } = process.env;
 const PORT = Number(process.env.BUTLER_PORT ?? 4300);
 const HOSTS = [`localhost:${PORT}`, `127.0.0.1:${PORT}`];
 const MAX_AUDIO = 5 * 1024 * 1024;
 
-const use = { groq: false, sarvam: false };
-const calls = { groq: 0, groqFailed: 0, sarvam: 0 };
-const smart = GROQ_API_KEY ? smartBrain(createGroq({ apiKey: GROQ_API_KEY, model: GROQ_MODEL }), () => calls.groq++, () => calls.groqFailed++) : null;
+const on = !!SARVAM_API_KEY && !BUTLER_FREE;
+const use = { mind: on, voice: on };
+const calls = { mind: 0, failed: 0, voice: 0 };
+const key = { apiKey: SARVAM_API_KEY ?? '' };
+const smart = SARVAM_API_KEY ? sarvamBrain({
+  llm: createSarvamLlm(key), talk: createSarvamLlm({ ...key, model: 'sarvam-105b-conversations' }), yesNo: createSarvamYesNo(key), embed: createSarvamEmbed(key), onCall: () => calls.mind++, onFail: (why) => {
+    calls.failed++;
+    // LlmError messages never hold what people said. Others might, so only their type is logged.
+    console.error('Sarvam:', why instanceof LlmError ? why.message : (why as Error)?.name);
+  },
+}) : null;
 const stt = SARVAM_API_KEY ? createSarvamStt({ apiKey: SARVAM_API_KEY }) : null;
 const tts = SARVAM_API_KEY ? createSarvamTts({ apiKey: SARVAM_API_KEY, speaker: SARVAM_SPEAKER }) : null;
 
 const localToday = () => new Date().toLocaleDateString('en-CA');
-const newWorld = () => createWorld({ today: localToday(), brain: () => (use.groq && smart ? smart : simpleBrain) });
+const newWorld = () => createWorld({ today: localToday(), brain: () => (use.mind && smart ? smart : simpleBrain) });
 let world = newWorld();
 const recordings = new Map<string, Audio>();
 /** Kept across "Start over", so the same sentence is never paid for twice. */
@@ -51,7 +61,7 @@ app.onError((err, c) => {
 
 app.get('/api/state', (c) => c.json({
   ...world.overview(), views: Object.fromEntries((c.req.query('for') ?? '').split(',').filter(Boolean).map((id) => [id, world.view(id)])),
-  relations: RELATIONS, repeats: REPEATS, use, calls, available: { groq: !!smart, sarvam: !!stt },
+  relations: RELATIONS, repeats: REPEATS, use, calls, available: !!smart,
 }));
 app.get('/api/changes', () => {
   let tell: () => void;
@@ -87,8 +97,8 @@ const actions: Record<string, (who: string, b: Body) => unknown> = {
   fillIn: () => world.fillIn(),
   reset: () => { world = newWorld(); recordings.clear(); },
   use: (_, b) => {
-    if (typeof b.groq === 'boolean') use.groq = b.groq && !!smart;
-    if (typeof b.sarvam === 'boolean') use.sarvam = b.sarvam && !!stt;
+    if (typeof b.mind === 'boolean') use.mind = b.mind && !!smart;
+    if (typeof b.voice === 'boolean') use.voice = b.voice && !!stt;
   },
 };
 app.post('/api/do/:action', async (c) => {
@@ -125,9 +135,9 @@ app.get('/api/audio/:id', (c) => {
 });
 app.post('/api/transcribe/:id', async (c) => {
   const audio = recordings.get(c.req.param('id'));
-  if (!use.sarvam || !stt) throw new Problem('The Sarvam voice is switched off.');
+  if (!use.voice || !stt) throw new Problem('The Sarvam voice is switched off.');
   if (!audio) return c.notFound();
-  calls.sarvam++;
+  calls.voice++;
   try {
     return c.json({ text: await stt.transcribe(audio) });
   } catch {
@@ -139,10 +149,10 @@ app.post('/api/transcribe/:id', async (c) => {
 /** Only text the butler already sent to this phone can be spoken, never free text. */
 app.get('/api/speak/:item', async (c) => {
   const item = world.item(c.req.query('as') ?? '', c.req.param('item'));
-  if (!use.sarvam || !tts || item?.from !== 'butler') return c.notFound();
+  if (!use.voice || !tts || item?.from !== 'butler') return c.notFound();
   const text = (item.speech ?? item.text).slice(0, 500);
   if (!spoken.has(text)) {
-    calls.sarvam++;
+    calls.voice++;
     changed();
     const audio = tts.speak(text);
     spoken.set(text, audio);

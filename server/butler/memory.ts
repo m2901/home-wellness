@@ -14,7 +14,10 @@ export type Memory = {
   due: { day: Day; what: string; question?: { id: string; text: string; speech?: string } } | null;
   reminded: boolean;
 };
-export type Doc = { id: string; owner: string; about: string; text: string; source: string; day: Day | null };
+export type Doc = {
+  /** Who "about" is to the owner, such as "Suresh, their father", so a question about "Papa" makes sense. */
+  who?: string;
+  id: string; owner: string; about: string; text: string; source: string; day: Day | null };
 export type Hit = Doc & { score: number };
 
 /** One idea, many spellings. This is what lets "dawai" find "medicine" and "दवा". */

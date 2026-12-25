@@ -15,7 +15,7 @@ function stop() {
   current?.done();
   current = null;
 }
-const canPlay = (item, use) => item.audio || (use.sarvam && item.from === 'butler');
+const canPlay = (item, use) => item.audio || (use.voice && item.from === 'butler');
 function play(item, who, use, done) {
   stop();
   const me = current = { done };
@@ -109,7 +109,7 @@ function Composer({ voice, sample, use, submit, cancel, listening, action = 'Sen
     // Free speech-to-text, where the browser has it (Chrome sends the sound to Google).
     const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
     let listener = null;
-    if (!use.sarvam && Recognition) {
+    if (!use.voice && Recognition) {
       listener = new Recognition();
       Object.assign(listener, { lang: 'hi-IN', continuous: true, interimResults: true });
       listener.onresult = (e) => setText([...e.results].map((r) => r[0].transcript).join(' ').trim());
@@ -132,7 +132,7 @@ function Composer({ voice, sample, use, submit, cancel, listening, action = 'Sen
         const { id, error } = await res.json();
         if (!res.ok) throw new Error(error);
         setTake({ id, url: URL.createObjectURL(blob) });
-        if (use.sarvam) {
+        if (use.voice) {
           const heard = await (await fetch(`/api/transcribe/${id}`, { method: 'POST' })).json();
           if (heard.error) setError(heard.error); else setText(heard.text);
         }
@@ -384,10 +384,10 @@ function App() {
     <main class="stage">
       <section><div class="caption"><h2>Medha’s phone</h2></div><${Phone} key=${`m${world.current}`} v=${state.views.medha} state=${state} ask=${ask}/></section>
       <aside class="guide"><div><h2>The story</h2><ol>${STORY.map(([id, text, hint]) => html`<li class=${state.story.includes(id) ? 'done' : id === now ? 'now' : ''}><span>${text}${id === now && hint && html`<small>${hint}</small>`}</span></li>`)}</ol></div>
-        <div class="services"><h3>Outside services</h3>
-          <label><input type="checkbox" checked=${state.use.groq} disabled=${!state.available.groq} onChange=${(e) => ask(post('use', { groq: e.target.checked }))}/><span>Groq, for better understanding<br/><small>${state.calls.groq} requests used${state.calls.groqFailed ? `, ${state.calls.groqFailed} failed` : ''}</small></span></label>
-          <label><input type="checkbox" checked=${state.use.sarvam} disabled=${!state.available.sarvam} onChange=${(e) => ask(post('use', { sarvam: e.target.checked }))}/><span>Sarvam voice, uses paid credits<br/><small>${state.calls.sarvam} requests used</small></span></label>
-          <small>When Sarvam is off, Chrome turns recordings into words using Google.</small></div></aside>
+        <div class="services"><h3>Powered by Sarvam</h3>
+          <label><input type="checkbox" checked=${state.use.mind} disabled=${!state.available} onChange=${(e) => ask(post('use', { mind: e.target.checked }))}/><span>Understanding<br/><small>Sarvam 105B, Prism and embeddings. ${state.calls.mind} requests${state.calls.failed ? `, ${state.calls.failed} failed` : ''}</small></span></label>
+          <label><input type="checkbox" checked=${state.use.voice} disabled=${!state.available} onChange=${(e) => ask(post('use', { voice: e.target.checked }))}/><span>Voice<br/><small>Saaras listens, Bulbul speaks. ${state.calls.voice} requests</small></span></label>
+          <small>Switched off, simple rules and the browser’s own voice take over. Chrome then sends recordings to Google.</small></div></aside>
       <section><div class="caption"><div class="people">${people.map((p) => html`<button aria-pressed=${p.id === other} onClick=${() => setOther(p.id)}>${p.name}${p.relation ? `, ${p.relation}` : ''}${p.id !== other && p.count > (seen[p.id] ?? 0) && html`<span class="dot" title="New"></span>`}</button>`)}</div></div>
         ${right && html`<${Phone} key=${`${other}${world.current}`} two v=${right} state=${state} ask=${ask}/>`}</section>
     </main>${toast && html`<div class="toast" role="alert">${toast}</div>`}`;

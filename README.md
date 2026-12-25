@@ -35,13 +35,23 @@ The product idea as a clickable web demo: two phones, each with its own animated
 `npm run butler` and open http://localhost:4300. Press **Skip setup** to jump past onboarding, and **Next day** to see
 reminders. It runs only on this computer and forgets everything when stopped. Calls are pretend.
 
-It costs nothing by default: rules understand the answers and the browser speaks. Two switches on the page turn on Groq
-(better understanding) and Sarvam (paid voice). Chrome's own speech-to-text sends recordings to Google.
+Put `SARVAM_API_KEY` in `server/.env` first. Sarvam does the understanding and the talking:
+
+| Sarvam product | What it does here |
+|---|---|
+| Sarvam 105B | Finds the facts and dates in a reply, picks the next question, answers from notes |
+| Sarvam Prism | Judges whether a reply means danger right now, on top of a fixed list of emergency words |
+| Token Factory embeddings | Finds the right notes across Hindi, Hinglish and English |
+| Saaras | Turns voice notes into words |
+| Bulbul | Dobby's voice |
+
+If Sarvam can't be reached, simple rules take over. `npm run butler:free` runs without Sarvam at no cost.
 
 - `butler/world.ts`: everything Dobby does. The only part that sends anything to anyone.
-- `butler/memory.ts`: the search half of RAG (word and concept matching, no embeddings). Dobby searches only its
+- `butler/memory.ts`: the search half of RAG for when Sarvam's embeddings are off (word and concept matching). Dobby searches only its
   owner's notes.
-- `butler/brain.ts`: the writing half of RAG, facts and follow-up questions. Free rules, or Groq.
+- `butler/brain.ts`: the writing half of RAG, facts and follow-up questions, with Sarvam or free rules.
+- `src/llm/sarvam.ts` and `src/voice/sarvam.ts`: the calls to Sarvam.
 - `butler/tracks.ts`: turns a spoken reminder into a person, subject, date and repeat, to check before saving.
 - `butler/topics.ts`: topics and questions. Edit them here.
 

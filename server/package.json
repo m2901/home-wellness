@@ -13,6 +13,7 @@
     "check-live": "node --env-file-if-exists=.env scripts/check-live.ts",
     "demo": "npm --prefix ../mobile run build:demo && node --env-file-if-exists=.env demo/server.ts",
     "butler": "node --env-file-if-exists=.env butler/server.ts",
+    "butler:free": "BUTLER_FREE=1 node butler/server.ts",
     "playground": "node --env-file-if-exists=.env playground/server.ts",
     "try-analyser": "node --env-file-if-exists=.env scripts/try-analyser.ts",
     "typecheck": "tsc"

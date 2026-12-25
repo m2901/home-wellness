@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { findDangers } from '../src/conversation/emergency-words.ts';
 import { factsFrom, type Analysis, type Brain } from './brain.ts';
 import { addDays, daysBetween, isDay, isRepeat, nextRepeat, nextYearly, REPEATS, showDay, type Day, type Repeat } from './dates.ts';
-import { retrieve, type Doc, type Hit, type Memory } from './memory.ts';
+import type { Doc, Hit, Memory } from './memory.ts';
 import { isTopic, SAMPLE_ANSWERS, TOPIC_WORDS, TOPICS, type Question } from './topics.ts';
 import { draftTrack } from './tracks.ts';
 import { words } from './words.ts';
@@ -262,7 +262,11 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
   }
 
   function remember(owner: string, about: string, facts: Analysis['facts'], source: string): Memory[] {
-    return facts.map((f) => {
+    const known = memories.filter((m) => m.owner === owner && m.about === about);
+    // Said again, or the same event named again: keep the first.
+    const isNew = (f: Analysis['facts'][number]) => !known.some((m) => (m.day === today && m.en.toLowerCase() === f.en.toLowerCase())
+      || (m.due && f.due && m.due.day === f.due.day && m.due.what.split(' ').at(-1) === f.due.what.split(' ').at(-1)));
+    return facts.filter(isNew).map((f) => {
       const m: Memory = { id: randomUUID(), owner, about, topic: f.topic, en: f.en, hi: f.hi, source, day: today, due: f.due, reminded: false };
       memories.push(m);
       return m;
@@ -275,7 +279,10 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
     if (!text) return finish(c);
     c.turns.push({ question: c.question!.text, answer: text });
 
-    if (findDangers(text).length) {
+    const [serious, known] = await whileThinking(c.teller, () => Promise.all([
+      findDangers(text).length > 0 || opts.brain().isSerious(text), search(c.asker, `${c.about} ${text}`, c.teller),
+    ]));
+    if (serious) {
       remember(c.asker, c.teller, factsFrom(text, c.topic, today), text).forEach((m) => c.learned.push(m.id));
       push(c.teller, { kind: 'text', urgent: true, mood: 'concern', text: t(c.teller, 'If you need help now, call 112. I’ve told ' + first(c.asker) + ' to call you.', `Turant madad chahiye toh 112 par call karein. Maine ${first(c.asker)} ko call karne ko kaha hai.`) });
       push(c.asker, { kind: 'text', urgent: true, mood: 'concern', text: t(c.asker, `This may be serious. Please call ${called(c.asker, c.teller)} now.`, `Yeh gambhir ho sakta hai. ${first(c.teller)} ko abhi call karein.`),
@@ -284,14 +291,7 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
       return;
     }
 
-    const known = search(c.asker, `${c.about} ${text}`, c.teller);
-    thinking.set(c.asker, (thinking.get(c.asker) ?? 0) + 1);
-    let analysis: Analysis;
-    try {
-      analysis = await opts.brain().analyse({ topic: c.topic, about: c.about, today, turns: c.turns, asked: c.asked, known });
-    } finally {
-      thinking.set(c.asker, thinking.get(c.asker)! - 1);
-    }
+    const analysis = await whileThinking(c.teller, () => opts.brain().analyse({ topic: c.topic, about: c.about, today, turns: c.turns, asked: c.asked, known }));
     remember(c.asker, c.teller, analysis.facts, text).forEach((m) => c.learned.push(m.id));
     remember(c.teller, c.teller, analysis.facts, text).forEach((m) => c.told.push(m.id));
     if (!c.open) return;
@@ -332,13 +332,26 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
 
   /** Everything this person's butler may use: their own notes, plus dates of people in their homes. */
   function docs(who: string): Doc[] {
-    return [
+    const all: Doc[] = [
       ...memories.filter((m) => m.owner === who).map((m) => ({ id: m.id, owner: who, about: m.about, text: m.about === who ? t(who, m.en, m.hi) : `${first(m.about)}: ${t(who, m.en, m.hi)}`, source: m.source, day: m.day })),
       ...events(who).map((e) => ({ id: `${e.kind}:${e.id}`, owner: who, about: e.id, text: `${first(e.id)}’s ${e.kind} is on ${showDay(e.day)}`, source: 'Family dates', day: null })),
       ...tracks.filter((s) => s.owner === who && s.next).map((s) => ({ id: s.id, owner: who, about: s.who ?? who, text: `${s.who ? `Ask ${first(s.who)} about ${s.name}` : s.name}: ${showDay(s.next!)}`, source: 'Tracks', day: null })),
     ];
+    return all.map((d) => {
+      const type = relation(who, d.about)?.type;
+      return { ...d, who: d.about === who ? 'the user' : `${first(d.about)}${type ? `, their ${type.toLowerCase()} (${NICKNAMES[type]?.split('|').slice(1, 3).join(', ') ?? ''})` : ''}` };
+    });
   }
-  const search = (who: string, text: string, about: string | null): Hit[] => retrieve(docs(who), { owner: who, text, about });
+  const search = (who: string, text: string, about: string | null): Promise<Hit[]> => opts.brain().search(docs(who), { owner: who, text, about });
+  /** Shows "Thinking…" on someone's phone while work is going on. */
+  async function whileThinking<T>(who: string, work: () => Promise<T>): Promise<T> {
+    thinking.set(who, (thinking.get(who) ?? 0) + 1);
+    try {
+      return await work();
+    } finally {
+      thinking.set(who, thinking.get(who)! - 1);
+    }
+  }
 
   /** Every way someone might be called: "Suresh", "papa", "पापा". */
   function namesFor(who: string, id: string): string {
@@ -383,20 +396,16 @@ export function createWorld(opts: { today: Day; brain: () => Brain }) {
       remember(who, to ?? who, facts, text);
       return void push(who, { kind: 'summary', text: t(who, 'I’ll remember:', 'Yaad rakhunga:'), lines: facts.map((f) => t(who, f.en, f.hi)) });
     }
-    const hits = search(who, text, to);
-    if (!hits.length) {
-      if (to) offerContact(who, to, t(who, `I don’t know that yet. Do you want to ask ${called(who, to)}?`, `Yeh mujhe abhi nahi pata. ${first(to)} se poochein?`), { topic: 'custom', about: 'something', question: { id: 'custom', text } });
-      else push(who, { kind: 'text', text: t(who, 'I don’t know that yet.', 'Yeh mujhe abhi nahi pata.') });
-      return;
-    }
-    story.add('ask');
-    thinking.set(who, (thinking.get(who) ?? 0) + 1);
-    try {
-      const answer = await opts.brain().answer({ question: text, today, hits });
-      push(who, { kind: 'text', text: answer, sources: hits.map((h) => ({ text: h.text, source: h.source, day: h.day })) });
-    } finally {
-      thinking.set(who, thinking.get(who)! - 1);
-    }
+    const answer = await whileThinking(who, async () => {
+      const hits = await search(who, text, to);
+      return hits.length ? opts.brain().answer({ question: text, today, hits }) : null;
+    });
+    if (answer) {
+      story.add('ask');
+      push(who, { kind: 'text', text: answer.text, sources: answer.used.map((h) => ({ text: h.text, source: h.source, day: h.day })) });
+    } else if (to) {
+      offerContact(who, to, t(who, `I don’t know that yet. Do you want to ask ${called(who, to)}?`, `Yeh mujhe abhi nahi pata. ${first(to)} se poochein?`), { topic: 'custom', about: 'something', question: { id: 'custom', text } });
+    } else push(who, { kind: 'text', text: t(who, 'I don’t know that yet.', 'Yeh mujhe abhi nahi pata.') });
   }
 
   // Cards

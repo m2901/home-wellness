@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { factsFrom, simpleBrain, smartBrain } from '../butler/brain.ts';
+import { factsFrom, simpleBrain, sarvamBrain } from '../butler/brain.ts';
 import { dueDay, nextRepeat, nextYearly } from '../butler/dates.ts';
 import { retrieve } from '../butler/memory.ts';
 import { followUps } from '../butler/topics.ts';
 import { draftTrack } from '../butler/tracks.ts';
 import { createWorld, type World } from '../butler/world.ts';
 import { LlmError } from '../src/llm/llm.ts';
+import { createSarvamLlm } from '../src/llm/sarvam.ts';
 
 const TODAY = '2026-12-25'; // a Friday
 const DAD_SAYS = 'aj doc k pass gaya tha, blood test kiya kal report aaegi';
@@ -176,17 +177,18 @@ test('smart brain: health questions come from code, dates survive, failures fall
   const turns = [{ question: 'Aaj ka din kaisa raha?', answer: DAD_SAYS }];
   const input = { topic: 'day', about: 'their day', today: TODAY, turns, asked: ['day'], known: [] };
   let calls = 0, failed = 0;
-  const reply = { facts: [], topic_ended: false, choice: 'invented', own_question: { hinglish: 'Cancer toh nahi?', devanagari: 'x' } };
-  const smart = smartBrain({ completeJson: async () => reply }, () => calls++, () => failed++);
+  const brain = (completeJson: () => Promise<unknown>) => sarvamBrain({ llm: { completeJson }, talk: { completeJson }, yesNo: async () => 0, embed: async () => [], onCall: () => calls++, onFail: () => failed++ });
+  const reply = { reading: '', facts: [], topic_ended: false, choice: 'invented', own_question: 'Cancer toh nahi?', own_question_devanagari: 'x' };
+  const smart = brain(async () => reply);
   const result = await smart.analyse(input);
   assert.equal(result.next?.id, 'doctor.why');
-  assert.equal(result.facts[0].due?.day, '2026-12-26');
+  assert.ok(result.facts.some((f) => f.due?.day === '2026-12-26'));
   const vague = { ...reply, facts: [{ english: 'Tiles will be laid tomorrow', hinglish: 'Kal tiles lagengi', due_date: '2026-12-26', due_what: 'tiles' }] };
-  const dated = await smartBrain({ completeJson: async () => vague }, () => {}, () => {}).analyse(input);
+  const dated = await brain(async () => vague).analyse(input);
   assert.equal(dated.facts[0].en, 'Tiles: 26 December');
-  const broken = smartBrain({ completeJson: async () => { throw new LlmError('down', { retryable: true }); } }, () => calls++, () => failed++);
+  const broken = brain(async () => { throw new LlmError('down', { retryable: true }); });
   assert.deepEqual(await broken.analyse(input), await simpleBrain.analyse(input));
-  assert.deepEqual([calls, failed], [2, 1]);
+  assert.deepEqual([calls, failed], [3, 1]);
 });
 
 test('tracks: a voice note becomes a dated reminder', () => {
@@ -215,4 +217,52 @@ test('tracks: dates are required, can be moved, and fire on the day', async () =
   assert.match(card(w, 'medha')!.text, /today, 26 December: pay the bill/);
   await pick(w, 'medha', 'later');
   assert.ok(!w.view('medha').upcoming.some((u) => u.id === track.id));
+});
+
+test('sarvam: embeddings rank notes, stay with their owner, and are asked for once', async () => {
+  const sent: string[][] = [];
+  const vector = (t: string) => (/report/i.test(t) ? [1, 0] : [0, 1]);
+  const down = async () => { throw new LlmError('down', { retryable: true }); };
+  let up = true;
+  const brain = sarvamBrain({ llm: { completeJson: down }, talk: { completeJson: down }, yesNo: async (t) => (/sunn/.test(t) ? 0.95 : 0.05), onCall() {}, onFail() {},
+    embed: async (texts) => { if (!up) return down(); sent.push(texts); return texts.map(vector); } });
+  const doc = (id: string, owner: string, text: string) => ({ id, owner, about: 'suresh', text, source: text, day: TODAY });
+  const docs = [doc('1', 'medha', 'Plaster is done'), doc('2', 'medha', 'Report due'), doc('3', 'priya', 'Secret report')];
+  const q = { owner: 'medha', text: 'report?' };
+  assert.deepEqual((await brain.search(docs, q)).map((h) => h.id), ['2', '1']);
+  assert.ok(!JSON.stringify(sent).includes('Secret'), 'other people’s notes are never sent');
+  await brain.search(docs, q);
+  assert.equal(sent.length, 1);
+  up = false;
+  assert.deepEqual((await brain.search(docs, { ...q, text: 'report kab?' })).map((h) => h.id), ['2'], 'falls back to words');
+  assert.equal(await brain.isSerious('haath sunn ho gaya'), true);
+});
+
+test('sarvam: danger the word list misses still asks for a call', async () => {
+  const w = filled({ ...simpleBrain, isSerious: async (t) => /sunn/.test(t) });
+  await pick(w, 'suresh', 'later');
+  await pick(w, 'medha', 'later');
+  await pick(w, 'medha', 'yes');
+  await pick(w, 'suresh', 'voice', { text: 'haath sunn ho gaya hai' });
+  assert.match(card(w, 'medha')!.text, /call your father now/);
+});
+
+test('sarvam: notes that don’t hold the answer lead to an offer to ask', async () => {
+  const w = filled({ ...simpleBrain, answer: async () => null });
+  await w.chat('medha', 'Papa ka birthday gift kya hai?');
+  assert.match(w.view('medha').feed.at(-1)!.text, /I don’t know that yet.*ask your father/);
+});
+
+test('sarvam: a reply that runs on is asked for once more, then given up', async () => {
+  const replies = (...reasons: string[]) => {
+    let n = 0;
+    const send = async () => Response.json({ choices: [{ finish_reason: reasons[n++], message: { content: '{"ok":true}' } }] });
+    return { llm: createSarvamLlm({ apiKey: 'k', fetch: send as typeof fetch }), count: () => n };
+  };
+  const request = { name: 'x', system: '', user: '', schema: {} };
+  const once = replies('length', 'stop');
+  assert.deepEqual(await once.llm.completeJson(request), { ok: true });
+  const never = replies('length', 'length', 'stop');
+  await assert.rejects(never.llm.completeJson(request), LlmError);
+  assert.equal(never.count(), 2);
 });
