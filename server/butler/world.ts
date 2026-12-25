@@ -77,7 +77,7 @@ const PEOPLE: [id: string, name: string, phone: string][] = [
   ['rohit', 'Rohit Verma', '98000 00007'], ['neha', 'Neha Gupta', '98000 00008'],
 ];
 /** The helper's name, everywhere. */
-export const HELPER = 'Dobby';
+export const HELPER = 'Jadoo';
 export const DEMO_CODE = '123456';
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);

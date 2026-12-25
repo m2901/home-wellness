@@ -41,12 +41,12 @@ const Play = () => html`<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden
 const Stop = () => html`<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="2"/></svg>`;
 const Mic = () => html`<svg viewBox="0 0 20 26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><rect x="6" y="1.5" width="8" height="14" rx="4" fill="currentColor"/><path d="M2 12a8 8 0 0 0 16 0M10 20v4"/></svg>`;
 
-/** Dobby: an original little helper, drawn here. Moods: listen, think, talk, happy, concern. */
-function Dobby({ two, mood = '' }) {
+/** Jadoo: an original little helper, drawn here. Moods: listen, think, talk, happy, concern. */
+function Jadoo({ two, mood = '' }) {
   const [tunic, fold, scarf] = two ? ['#A9B58C', '#8E9C70', '#F2A48F'] : ['#C9A27C', '#B08860', '#8FC7B5'];
   const skin = '#EBC8AE', shade = '#D9AE93', ink = '#4A3540';
   const sad = mood === 'concern';
-  return html`<svg class=${`dobby ${mood}`} viewBox="0 0 160 170" aria-hidden="true">
+  return html`<svg class=${`jadoo ${mood}`} viewBox="0 0 160 170" aria-hidden="true">
     <ellipse cx="80" cy="165" rx="36" ry="4" fill="#00000014"/>
     <path d="M67 148v13q-9 0-10 4h18v-17zM93 148v13q9 0 10 4H85v-17z" fill=${shade}/>
     <path d="M59 107q-13 12-14 27" stroke=${skin} stroke-width="8" stroke-linecap="round" fill="none"/>
@@ -55,22 +55,25 @@ function Dobby({ two, mood = '' }) {
     <path d="M91 98h7q5 26 11 52l-9-3-3 3q-1-28-6-52z" fill=${fold}/>
     <rect x="66" y="124" width="12" height="11" rx="2" fill=${fold}/><path d="M64 127l4 1M75 137l1-4M79 126l-3 1" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/>
     <g class="head-g">
-      <g class="ear l"><path d="M42 56Q18 34 3 30q3 32 38 43z" fill=${skin}/><path d="M39 59Q22 43 11 38q6 20 28 29z" fill="#F3A9A0"/></g>
-      <g class="ear r"><path d="M118 56q24-22 39-26-3 32-38 43z" fill=${shade}/><path d="M121 59q17-16 28-21-6 20-28 29z" fill="#E99B92"/></g>
+      <g class="ear l"><path d="M43 50C28 30 12 28 8 36c-4 12 10 34 33 38z" fill=${skin}/><path d="M39 55C29 41 18 38 16 42c-2 8 9 21 23 25z" fill="#F7B7AE"/></g>
+      <g class="ear r"><path d="M117 50c15-20 31-22 35-14 4 12-10 34-33 38z" fill=${shade}/><path d="M121 55c10-14 21-17 23-13 2 8-9 21-23 25z" fill="#EFA59C"/></g>
       <path d="M80 14c28 0 43 18 43 42 0 26-19 45-43 45S37 82 37 56c0-24 15-42 43-42z" fill=${skin}/>
       <path d="M105 24c12 8 18 19 18 32 0 26-19 45-43 45 26-9 36-42 25-77z" fill=${shade} opacity=".55"/>
-      <path d="M74 17q-4-9-12-9 9-5 17 3 1-9 10-10-5 6-3 13 5-4 11-1-7 1-9 5z" fill="#8A6654"/>
+      <path d="M46 34C48 14 66 8 80 11c16-5 33 6 35 22-9-9-19-12-29-10-14-3-28 0-40 11z" fill="#7B5EA7"/>
+      <path d="M72 14c-6-14 8-22 17-15 7 6 0 14-6 10" fill="none" stroke="#7B5EA7" stroke-width="6" stroke-linecap="round"/>
       <ellipse cx="48" cy="74" rx="8" ry="5" fill="#F3A9A0" opacity=".75"/><ellipse cx="112" cy="74" rx="8" ry="5" fill="#F3A9A0" opacity=".75"/>
+      <g fill="#D39A7E"><circle cx="45" cy="70" r="1.4"/><circle cx="50" cy="73" r="1.4"/><circle cx="110" cy="73" r="1.4"/><circle cx="115" cy="70" r="1.4"/></g>
       <g class="eye"><circle cx="60" cy="56" r="15" fill="#fff"/><g class="pupil"><circle cx="62" cy="57" r="10" fill="#7A5A3C"/><circle cx="62" cy="57" r="6" fill="#2F2028"/><circle cx="66" cy="52" r="3.4" fill="#fff"/></g></g>
       <g class="eye"><circle cx="100" cy="56" r="15" fill="#fff"/><g class="pupil"><circle cx="98" cy="57" r="10" fill="#7A5A3C"/><circle cx="98" cy="57" r="6" fill="#2F2028"/><circle cx="102" cy="52" r="3.4" fill="#fff"/></g></g>
-      <path d=${sad ? 'M48 38q9-7 20-8M112 38q-9-7-20-8' : mood === 'happy' ? 'M47 34q9-8 21-3M113 34q-9-8-21-3' : 'M48 37q8-5 19-3M112 32q-8-6-19-2'} stroke="#8A6654" stroke-width="3.4" stroke-linecap="round" fill="none"/>
+      <path d=${sad ? 'M48 38q9-7 20-8M112 38q-9-7-20-8' : mood === 'happy' ? 'M47 34q9-8 21-3M113 34q-9-8-21-3' : 'M48 37q8-5 19-3M112 32q-8-6-19-2'} stroke="#6B4F96" stroke-width="3.4" stroke-linecap="round" fill="none"/>
       <path d="M76 70q4 5 8 0" stroke="#C08D74" stroke-width="3" stroke-linecap="round" fill="none"/>
       ${mood === 'talk' ? html`<ellipse class="mouth" cx="80" cy="85" rx="8" ry="5" fill="#9C4350"/>`
         : mood === 'happy' ? html`<path d="M64 79q16 5 32 0-3 15-16 15t-16-15z" fill="#9C4350"/><path d="M70 81q10 2 20 0v4H70z" fill="#fff"/>`
         : sad ? html`<path d="M71 89q9-7 18 0" stroke=${ink} stroke-width="3" stroke-linecap="round" fill="none"/>`
         : html`<path d="M66 82q15 10 29-2" stroke=${ink} stroke-width="3" stroke-linecap="round" fill="none"/>`}
     </g>
-    <path d="M57 100q23 10 46 0l1 9q-24 9-48 0z" fill=${scarf}/><path d="M91 108l12 19-10 1-7-18z" fill=${scarf}/><path d="M86 110l5-2 5 8-7 2z" fill="#00000018"/>
+    <path d="M57 100q23 10 46 0l1 9q-24 9-48 0z" fill=${scarf}/><path d="M91 108l12 19-10 1-7-18z" fill=${scarf}/><path d="M92 98l2.7 6.3 6.3 2.7-6.3 2.7-2.7 6.3-2.7-6.3-6.3-2.7 6.3-2.7z" fill="#FFCB47" stroke="#E0A21E" stroke-width="1" stroke-linejoin="round"/>
+    ${mood === 'happy' && html`<g class="sparkles" fill="#FFCB47"><path d="M24 95l2.7 6.3 6.3 2.7-6.3 2.7-2.7 6.3-2.7-6.3-6.3-2.7 6.3-2.7z"/><path d="M140 85l2.1 4.9 4.9 2.1-4.9 2.1-2.1 4.9-2.1-4.9-4.9-2.1 4.9-2.1z"/><path d="M20 12l1.8 4.2 4.2 1.8-4.2 1.8-1.8 4.2-1.8-4.2-4.2-1.8 4.2-1.8z"/><path d="M134 5l2.7 6.3 6.3 2.7-6.3 2.7-2.7 6.3-2.7-6.3-6.3-2.7 6.3-2.7z"/></g>`}
   </svg>`;
 }
 
@@ -153,7 +156,7 @@ function Composer({ voice, sample, use, submit, cancel, listening, action = 'Sen
     <label>${voice ? (take ? 'Words heard (correct them if needed)' : action === 'Send' ? 'Or type the words, and the browser will speak them' : 'Or type it') : 'Your message'}
       <textarea value=${text} onInput=${(e) => setText(e.target.value)}></textarea></label>
     ${sample && !take && state === 'idle' && html`<button onClick=${() => setText(sample)}>Use a sample answer</button>`}
-    ${take && !text && html`<small>Without words, the note is still sent, but Dobby can’t remember anything from it.</small>`}
+    ${take && !text && html`<small>Without words, the note is still sent, but Jadoo can’t remember anything from it.</small>`}
     ${error && html`<p class="error" role="alert">${error}</p>`}
     <div class="row"><button class="main grow" disabled=${state !== 'idle' || (!text.trim() && !take)} onClick=${send}>${action}</button><button class="plain" onClick=${cancel}>Cancel</button></div>
   </div>`;
@@ -209,7 +212,7 @@ function Chat({ v, use, ask, talk, playing, listening }) {
       ${v.thinking && html`<div class="msg">Thinking…</div>`}
     </div>
     ${!!v.homes.length && html`<form class="bottom" onSubmit=${(e) => { e.preventDefault(); if (text.trim()) { ask(post('chat', { as: v.me.id, text })); setText(''); } }}>
-      <input aria-label="Ask Dobby" onFocus=${() => listening(true)} onBlur=${() => listening(false)} placeholder=${english ? 'Ask Dobby' : 'Dobby se poochein'} value=${text} onInput=${(e) => setText(e.target.value)}/>
+      <input aria-label="Ask Jadoo" onFocus=${() => listening(true)} onBlur=${() => listening(false)} placeholder=${english ? 'Ask Jadoo' : 'Jadoo se poochein'} value=${text} onInput=${(e) => setText(e.target.value)}/>
       ${text.trim() ? html`<button class="main">Send</button>` : html`<button type="button" onClick=${() => ask(post('next', { as: v.me.id }))}>${english ? 'What’s next?' : 'Aur kuch?'}</button>`}
     </form>`}`;
 }
@@ -236,7 +239,7 @@ function Family({ v, relations, ask, go }) {
     ${v.homes.map((h) => html`<h2 key=${h.id}>${h.name}</h2>
       ${h.members.map((m) => html`<div class="card" key=${m.id}><div class="person"><span class="face">${m.name[0]}</span>
         <div><b>${m.id === v.me.id ? 'You' : m.name}</b><br/><small>${m.status === 'accepted' ? [m.relation, m.birthday ? `birthday ${day(m.birthday)}` : m.id !== v.me.id && 'birthday not added yet', m.anniversary && `anniversary ${day(m.anniversary)}`].filter(Boolean).join(', ') : `${m.relation}, ${m.status === 'invited' ? 'waiting for an answer' : 'said no'}`}</small></div>
-        ${m.status === 'accepted' && m.id !== v.me.id && html`<button class="main" onClick=${() => ask(post('contact', { as: v.me.id, to: m.id })).then((ok) => ok && go('Dobby'))}>Reach</button>`}</div>
+        ${m.status === 'accepted' && m.id !== v.me.id && html`<button class="main" onClick=${() => ask(post('contact', { as: v.me.id, to: m.id })).then((ok) => ok && go('Jadoo'))}>Reach</button>`}</div>
         ${m.id === v.me.id && (editing === m.id ? html`<${DetailsForm} member=${m} submit=${(f) => post('details', { as: v.me.id, ...f }).then(() => setEditing(null))} skip=${() => setEditing(null)}/>` : html`<button class="plain" onClick=${() => setEditing(m.id)}>Edit my dates</button>`)}
       </div>`)}
       ${adding === h.id ? html`<${AddPerson} v=${v} home=${h} relations=${relations} ask=${ask} done=${() => setAdding(null)}/>` : html`<button class="main" onClick=${() => setAdding(h.id)}>Add someone</button>`}`)}
@@ -248,7 +251,7 @@ function Family({ v, relations, ask, go }) {
 
 function Notes({ v, ask }) {
   const about = Object.groupBy(v.memories, (m) => m.name);
-  return html`<div class="body"><h2>Notes</h2><small>What Dobby remembers for you. Only you can see this.</small>
+  return html`<div class="body"><h2>Notes</h2><small>What Jadoo remembers for you. Only you can see this.</small>
     ${!v.memories.length && html`<p>Nothing yet. I save the main points when someone replies to you.</p>`}
     ${Object.entries(about).map(([name, list]) => html`<div class="card" key=${name}><h3>${name}</h3>
       ${list.map((m) => html`<div class="person" key=${m.id}><div>${m.text}<br/><small>${m.text.includes(m.source) ? '' : `“${m.source}”, `}saved ${day(m.day)}${m.due ? html`<br/><b>Reminder: ${day(m.due)}</b>` : ''}</small></div><button class="plain" aria-label=${`Forget: ${m.text}`} onClick=${() => ask(post('forget', { as: v.me.id, id: m.id }))}>Forget</button></div>`)}</div>`)}
@@ -295,14 +298,14 @@ function Login({ ask }) {
   const [sent, setSent] = useState(false);
   const field = (name) => ({ value: f[name], onInput: (e) => setF({ ...f, [name]: e.target.value }) });
   return html`<form class="body welcome" onSubmit=${(e) => { e.preventDefault(); if (!sent) setSent(true); else ask(post('login', f)); }}>
-    <${Dobby} mood="happy"/><h2>Hello, I’m Dobby</h2><p>I remember your family’s dates, ask how everyone is, and bring you their replies.</p>
+    <${Jadoo} mood="happy"/><h2>Hello, I’m Jadoo</h2><p>I remember your family’s dates, ask how everyone is, and bring you their replies.</p>
     <label>Your name<input ...${field('name')}/></label><label>Phone number<input inputmode="tel" ...${field('phone')}/></label>
     ${sent && html`<label>Code (the demo code is 123456)<input inputmode="numeric" ...${field('code')}/></label>`}
     <button class="main">${sent ? 'Log in' : 'Send code'}</button></form>`;
 }
 
 function Phone({ v, two, state, ask }) {
-  const [tab, setTab] = useState('Dobby');
+  const [tab, setTab] = useState('Jadoo');
   const [listening, setListening] = useState(false);
   const [playing, setPlaying] = useState(null);
   useEffect(() => stop, []);
@@ -316,17 +319,17 @@ function Phone({ v, two, state, ask }) {
   const as = { as: v.me.id };
   return html`<div class=${`phone ${two ? 'two' : ''}`}>
     ${!v.me.loggedIn ? html`<${Login} ask=${ask}/>` : html`
-      <div class="head"><${Dobby} two=${two} mood=${mood}/>
+      <div class="head"><${Jadoo} two=${two} mood=${mood}/>
         <div><h2>${state.helper}</h2><p>${v.me.name.split(' ')[0]}’s helper</p><small>${day(v.today, { weekday: 'long', day: 'numeric', month: 'long' })}</small></div>
-        <button aria-label="Change Dobby’s language" onClick=${() => ask(post('lang', { ...as, lang: v.me.lang === 'en' ? 'hi' : 'en' }))}>${v.me.lang === 'en' ? 'English' : 'Hinglish'}</button></div>
+        <button aria-label="Change Jadoo’s language" onClick=${() => ask(post('lang', { ...as, lang: v.me.lang === 'en' ? 'hi' : 'en' }))}>${v.me.lang === 'en' ? 'English' : 'Hinglish'}</button></div>
       ${v.invitations.map((i) => html`<div class="body" style="flex:none" key=${i.id}><div class="card"><h3>${i.by} invites you to ${i.name}</h3>
-        <small>Dobby will pass on questions from people in this home. What you send, and the main points from it, including about your health, go to the person who asked. You can always say “Abhi nahi”.</small>
+        <small>Jadoo will pass on questions from people in this home. What you send, and the main points from it, including about your health, go to the person who asked. You can always say “Abhi nahi”.</small>
         <div class="row"><button class="main grow" onClick=${() => ask(post('respond', { ...as, home: i.id, accept: true }))}>Accept</button><button onClick=${() => ask(post('respond', { ...as, home: i.id, accept: false }))}>No thanks</button></div></div></div>`)}
-      ${tab === 'Dobby' && html`<${Chat} v=${v} use=${state.use} ask=${ask} talk=${talk} playing=${playing} listening=${setListening}/>`}
+      ${tab === 'Jadoo' && html`<${Chat} v=${v} use=${state.use} ask=${ask} talk=${talk} playing=${playing} listening=${setListening}/>`}
       ${tab === 'Family' && html`<${Family} v=${v} relations=${state.relations} ask=${ask} go=${setTab}/>`}
       ${tab === 'Notes' && html`<${Notes} v=${v} ask=${ask}/>`}
       ${tab === 'Tracks' && html`<${Tracks} v=${v} ask=${ask} use=${state.use} repeats=${state.repeats} listening=${setListening}/>`}
-      <nav class="tabs">${['Dobby', 'Family', 'Notes', 'Tracks'].map((t) => html`<button aria-current=${t === tab ? 'page' : null} onClick=${() => setTab(t)}>${t}</button>`)}</nav>`}
+      <nav class="tabs">${['Jadoo', 'Family', 'Notes', 'Tracks'].map((t) => html`<button aria-current=${t === tab ? 'page' : null} onClick=${() => setTab(t)}>${t}</button>`)}</nav>`}
     ${v.call && html`<div class="calling"><span class="face">${v.call.name[0]}</span><h2>${v.call.name}</h2>
       <p>${v.call.state === 'connected' ? 'On the call (pretend: there is no sound)' : v.call.mine ? 'Calling…' : 'is calling you'}</p>
       <div class="row">${v.call.state === 'ringing' && !v.call.mine && html`<button onClick=${() => ask(post('call', { ...as, do: 'accept' }))}>Answer</button>`}
@@ -336,9 +339,9 @@ function Phone({ v, two, state, ask }) {
 
 const STORY = [
   ['login', 'Medha logs in'], ['home', 'Creates the home “Sharmas”'], ['invite', 'Invites the family'], ['accept', 'They accept', 'Pick each person above the right phone.'],
-  ['details', 'Each person adds their own dates', 'On the right phone, under the welcome.'], ['event', 'Dobby spots a birthday today', 'On the right phone, use today’s date.'], ['checkin', 'Dobby offers to ask about Papa’s day'],
-  ['reply', 'Papa answers by voice'], ['followup', 'Dobby asks only what fits'], ['summary', 'The main points are saved as notes'], ['topic', 'Offers food, sleep, social and more'],
-  ['track', 'Medha records a reminder', 'In the Tracks tab.'], ['ask', 'Asks Dobby from the notes', 'Try: Papa ki report kab aayegi?'], ['nextDay', 'Next day', 'Press the button at the top.'], ['reminder', 'Dobby remembers the report'],
+  ['details', 'Each person adds their own dates', 'On the right phone, under the welcome.'], ['event', 'Jadoo spots a birthday today', 'On the right phone, use today’s date.'], ['checkin', 'Jadoo offers to ask about Papa’s day'],
+  ['reply', 'Papa answers by voice'], ['followup', 'Jadoo asks only what fits'], ['summary', 'The main points are saved as notes'], ['topic', 'Offers food, sleep, social and more'],
+  ['track', 'Medha records a reminder', 'In the Tracks tab.'], ['ask', 'Asks Jadoo from the notes', 'Try: Papa ki report kab aayegi?'], ['nextDay', 'Next day', 'Press the button at the top.'], ['reminder', 'Jadoo remembers the report'],
 ];
 
 function App() {

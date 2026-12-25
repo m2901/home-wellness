@@ -29,9 +29,9 @@ refuses to start with `NODE_ENV=production` until a real SMS provider is connect
 The app has two tabs. **Today** shows call suggestions, invitations, your chats and news about your people.
 **Homes** is where you add people.
 
-## Dobby demo
+## Jadoo demo
 
-The product idea as a clickable web demo: two phones, each with its own animated helper, Dobby. In `server/`, run
+The product idea as a clickable web demo: two phones, each with its own animated helper, Jadoo. In `server/`, run
 `npm run butler` and open http://localhost:4300. Press **Skip setup** to jump past onboarding, and **Next day** to see
 reminders. It runs only on this computer and forgets everything when stopped. Calls are pretend.
 
@@ -43,12 +43,12 @@ Put `SARVAM_API_KEY` in `server/.env` first. Sarvam does the understanding and t
 | Sarvam Prism | Judges whether a reply means danger right now, on top of a fixed list of emergency words |
 | Token Factory embeddings | Finds the right notes across Hindi, Hinglish and English |
 | Saaras | Turns voice notes into words |
-| Bulbul | Dobby's voice |
+| Bulbul | Jadoo's voice |
 
 If Sarvam can't be reached, simple rules take over. `npm run butler:free` runs without Sarvam at no cost.
 
-- `butler/world.ts`: everything Dobby does. The only part that sends anything to anyone.
-- `butler/memory.ts`: the search half of RAG for when Sarvam's embeddings are off (word and concept matching). Dobby searches only its
+- `butler/world.ts`: everything Jadoo does. The only part that sends anything to anyone.
+- `butler/memory.ts`: the search half of RAG for when Sarvam's embeddings are off (word and concept matching). Jadoo searches only its
   owner's notes.
 - `butler/brain.ts`: the writing half of RAG, facts and follow-up questions, with Sarvam or free rules.
 - `src/llm/sarvam.ts` and `src/voice/sarvam.ts`: the calls to Sarvam.
