@@ -1,4 +1,4 @@
-import { html, render, useEffect, useRef, useState } from '/lib/preact.js';
+import { createContext, html, render, useContext, useEffect, useRef, useState } from '/lib/preact.js';
 
 /** Someone in the family on their own phone, who came in through a private link. */
 const GUEST = location.pathname.startsWith('/guest');
@@ -9,6 +9,34 @@ const post = async (action, body = {}) => {
   if (!res.ok) throw new Error(reply.error ?? 'Something went wrong. Please try again.');
 };
 const day = (d, o = { day: 'numeric', month: 'long' }) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { ...o, timeZone: 'UTC' });
+
+/** The wording of every button and heading, by language. English is the key. Checked by test/words.test.ts. */
+const WORDS = await fetch('/words.json').then((r) => r.json()).catch(() => ({}));
+const LOCALE = (lang) => ({ en: 'en-GB', hi: 'en-GB', od: 'or-IN' }[lang] ?? `${lang}-IN`);
+const Lang = createContext('en');
+const known = new Map();
+function wordsFor(lang) {
+  if (!known.has(lang)) known.set(lang, makeWords(lang));
+  return known.get(lang);
+}
+function makeWords(lang) {
+  const list = Object.fromEntries(Object.entries(WORDS).map(([text, said]) => [text, said[lang] ?? text]));
+  const w = (text, names = {}) => (list[text] ?? text).replace(/\{(\w+)\}/g, (_, k) => names[k] ?? '');
+  /** For sentences the server wrote. Finds the wording even with a name in it, or leaves it as it is. */
+  w.any = (text) => {
+    if (list[text]) return list[text];
+    for (const key of Object.keys(list)) {
+      if (!key.includes('{')) continue;
+      const slots = [...key.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
+      const found = new RegExp(`^${key.split(/\{\w+\}/).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(.+?)')}$`).exec(text);
+      if (found) return w(key, Object.fromEntries(slots.map((slot, i) => [slot, found[i + 1]])));
+    }
+    return text;
+  };
+  w.day = (d, o = { day: 'numeric', month: 'long' }) => new Date(`${d}T00:00:00Z`).toLocaleDateString(`${LOCALE(lang)}-u-nu-latn`, { ...o, timeZone: 'UTC' });
+  return w;
+}
+const useWords = () => wordsFor(useContext(Lang));
 
 // Phone numbers stay in this browser. They are never sent to the server or to Sarvam.
 const numbers = {
@@ -24,15 +52,16 @@ const numbers = {
   clear() { try { for (const k of Object.keys(localStorage)) if (k.startsWith('aarohi-number:') && !k.startsWith('aarohi-number:guest:')) localStorage.removeItem(k); } catch {} },
 };
 function NumberForm({ me, to, name, saved, cancel, action = 'Save' }) {
+  const w = useWords();
   const [n, setN] = useState(numbers.get(me, to));
   const root = useRef(null);
   useEffect(() => { root.current.scrollIntoView({ block: 'nearest' }); }, []);
   const [error, setError] = useState('');
-  return html`<form class="compose" ref=${root} onSubmit=${(e) => { e.preventDefault(); if ((action !== 'Save' && !n.trim()) || !numbers.set(me, to, n)) setError('Check the number. For example: +91 98765 43210'); else saved(numbers.get(me, to)); }}>
-    <label>${name}’s phone number<input type="tel" autocomplete="off" placeholder="+91 98765 43210" value=${n} onInput=${(e) => setN(e.target.value)}/></label>
-    <small>Saved only in this browser. Aarohi never sees it, and never dials it. You press Call.</small>
-    ${error && html`<p class="error" role="alert">${error}</p>`}
-    <div class="row"><button class="main grow">${action}</button><button type="button" class="plain" onClick=${cancel}>Cancel</button></div></form>`;
+  return html`<form class="compose" ref=${root} onSubmit=${(e) => { e.preventDefault(); if ((action !== 'Save' && !n.trim()) || !numbers.set(me, to, n)) setError(w('Check the number. For example: +91 98765 43210')); else saved(numbers.get(me, to)); }}>
+    <label>${w('{name}’s phone number', { name })}<input type="tel" autocomplete="off" placeholder="+91 98765 43210" value=${n} onInput=${(e) => setN(e.target.value)}/></label>
+    <small>${w('Saved only in this browser. Aarohi never sees it, and never dials it. You press Call.')}</small>
+    ${error && html`<p class="error" role="alert">${w.any(error)}</p>`}
+    <div class="row"><button class="main grow">${w(action)}</button><button type="button" class="plain" onClick=${cancel}>${w('Cancel')}</button></div></form>`;
 }
 
 // Voice. Free by default: the browser reads butler notes aloud.
@@ -79,7 +108,7 @@ const Aarohi = ({ mood = '' }) => html`<div class=${`aarohi ${mood}`} aria-hidde
 
 /** Adds a link or a file. Aarohi reads it, and asks before sending it to anyone. */
 function Attach({ v, use, types, close }) {
-  const english = v.me.lang !== 'hi';
+  const w = useWords();
   const [url, setUrl] = useState('');
   const [file, setFile] = useState(null);
   const [error, setError] = useState('');
@@ -99,16 +128,17 @@ function Attach({ v, use, types, close }) {
       close();
     } catch (x) { setError(x.message); setBusy(false); }
   }
-  return html`<form class="say compose" onSubmit=${send}><b>${english ? 'Add a link or a file' : 'Link ya file dein'}</b>
-    ${!file && html`<label>${english ? 'Link' : 'Link'}<input type="url" placeholder="https://" value=${url} onInput=${(e) => setUrl(e.target.value)}/></label>`}
-    ${!url && html`<label>${english ? 'Or a photo, PDF or Word file' : 'Ya photo, PDF ya Word file'}<input type="file" accept=${types} onChange=${(e) => setFile(e.target.files[0] ?? null)}/></label>`}
-    <small>${use.mind ? (english ? 'I read it and ask you before sending it to anyone. Files go to Sarvam to be read, and it can keep them for up to 8 days.' : 'Main padhkar aapse poochungi, phir hi kisi ko bhejungi. File padhne ke liye Sarvam ko jaati hai, jo use 8 din tak rakh sakta hai.') : 'Links and text files only. Photos, PDFs and Word files need Sarvam’s “Understanding” switched on.'}</small>
-    ${error && html`<p class="error" role="alert">${error}</p>`}
-    <div class="row"><button class="main grow" disabled=${busy || (!url.trim() && !file)}>${english ? 'Read it' : 'Padhiye'}</button><button type="button" class="plain" onClick=${close}>${english ? 'Cancel' : 'Rehne dein'}</button></div></form>`;
+  return html`<form class="say compose" onSubmit=${send}><b>${w('Add a link or a file')}</b>
+    ${!file && html`<label>${w('Link')}<input type="url" placeholder="https://" value=${url} onInput=${(e) => setUrl(e.target.value)}/></label>`}
+    ${!url && html`<label>${w('Or a photo, PDF or Word file')}<input type="file" accept=${types} onChange=${(e) => setFile(e.target.files[0] ?? null)}/></label>`}
+    <small>${use.mind ? w('I read it and ask you before sending it to anyone. Files go to Sarvam to be read, and it can keep them for up to 8 days.') : w('Links and text files only. Photos, PDFs and Word files need Sarvam’s “Understanding” switched on.')}</small>
+    ${error && html`<p class="error" role="alert">${w.any(error)}</p>`}
+    <div class="row"><button class="main grow" disabled=${busy || (!url.trim() && !file)}>${w('Read it')}</button><button type="button" class="plain" onClick=${close}>${w('Cancel')}</button></div></form>`;
 }
 
 /** Records a note, or takes typed words. Sends nothing until Send is pressed. */
 function Composer({ voice, sample, use, submit, cancel, listening, action = 'Send', start = '' }) {
+  const w = useWords();
   const [text, setText] = useState(start);
   const [state, setState] = useState('idle');
   const [take, setTake] = useState(null);
@@ -128,7 +158,7 @@ function Composer({ voice, sample, use, submit, cancel, listening, action = 'Sen
     setError(''); setTake(null); stop();
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-    catch { return setError('The microphone isn’t available. Type the words instead.'); }
+    catch { return setError(w('The microphone isn’t available. Type the words instead.')); }
     const recorder = new MediaRecorder(stream);
     const chunks = [];
     const context = new AudioContext();
@@ -163,7 +193,7 @@ function Composer({ voice, sample, use, submit, cancel, listening, action = 'Sen
       close();
       if (left) return;
       // Some phones never start the meter. Then the recording itself decides.
-      if (loud < 3 && measured > 3) { setState('idle'); return setError('I couldn’t hear anything. Try again closer to the microphone, or type.'); }
+      if (loud < 3 && measured > 3) { setState('idle'); return setError(w('I couldn’t hear anything. Try again closer to the microphone, or type.')); }
       try {
         setState('busy');
         const blob = new Blob(chunks, { type: recorder.mimeType });
@@ -187,38 +217,41 @@ function Composer({ voice, sample, use, submit, cancel, listening, action = 'Sen
     catch (e) { setError(e.message); setState('idle'); }
   }
   return html`<div class="compose" ref=${root}>
-    ${voice && html`<button class=${`record ${state === 'recording' ? 'on' : ''}`} disabled=${state === 'busy'} aria-label=${state === 'recording' ? 'Stop recording' : 'Record'} onClick=${() => (state === 'recording' ? rec.current.stop() : record())}>${state === 'recording' ? html`<${Stop}/>` : html`<${Mic}/>`}</button>`}
+    ${voice && html`<button class=${`record ${state === 'recording' ? 'on' : ''}`} disabled=${state === 'busy'} aria-label=${w(state === 'recording' ? 'Stop recording' : 'Record')} onClick=${() => (state === 'recording' ? rec.current.stop() : record())}>${state === 'recording' ? html`<${Stop}/>` : html`<${Mic}/>`}</button>`}
     ${take && html`<audio controls src=${take.url} style="width:100%"></audio>`}
-    <label>${voice ? (take ? 'Words heard (correct them if needed)' : action === 'Send' ? 'Or type the words, and the browser will speak them' : 'Or type it') : 'Your message'}
+    <label>${w(voice ? (take ? 'Words heard (correct them if needed)' : action === 'Send' ? 'Or type the words, and the browser will speak them' : 'Or type it') : 'Your message')}
       <textarea value=${text} onInput=${(e) => setText(e.target.value)}></textarea></label>
-    ${sample && !take && state === 'idle' && html`<button onClick=${() => setText(sample)}>Use a sample answer</button>`}
-    ${take && !text && html`<small>Without words, the note is still sent, but Aarohi can’t remember anything from it.</small>`}
-    ${error && html`<p class="error" role="alert">${error}</p>`}
-    <div class="row"><button class="main grow" disabled=${state !== 'idle' || (!text.trim() && !take)} onClick=${send}>${action}</button><button class="plain" onClick=${cancel}>Cancel</button></div>
+    ${sample && !take && state === 'idle' && html`<button onClick=${() => setText(sample)}>${w('Use a sample answer')}</button>`}
+    ${take && !text && html`<small>${w('Without words, the note is still sent, but Aarohi can’t remember anything from it.')}</small>`}
+    ${error && html`<p class="error" role="alert">${w.any(error)}</p>`}
+    <div class="row"><button class="main grow" disabled=${state !== 'idle' || (!text.trim() && !take)} onClick=${send}>${w(action)}</button><button class="plain" onClick=${cancel}>${w('Cancel')}</button></div>
   </div>`;
 }
 
 function DetailsForm({ member, submit, skip, cancel = 'Cancel' }) {
+  const w = useWords();
   const [form, setForm] = useState({ birthday: member?.birthday ?? '', anniversary: member?.anniversary ?? '', gender: member?.gender ?? '' });
   const [error, setError] = useState('');
   const field = (name) => ({ value: form[name], onInput: (e) => setForm({ ...form, [name]: e.target.value }) });
   return html`<form class="compose" onSubmit=${(e) => { e.preventDefault(); submit(form).catch((x) => setError(x.message)); }}>
-    <small>People in your homes can see these dates.</small>
-    <label>Birthday<input type="date" ...${field('birthday')}/></label>
-    <label>Anniversary (if any)<input type="date" ...${field('anniversary')}/></label>
-    <label>Gender<select ...${field('gender')}><option value="">Not set</option><option value="male">Male</option><option value="female">Female</option></select></label>
-    ${error && html`<p class="error" role="alert">${error}</p>`}
-    <div class="row"><button class="main grow">Save</button><button type="button" class="plain" onClick=${skip}>${cancel}</button></div>
+    <small>${w('People in your homes can see these dates.')}</small>
+    <label>${w('Birthday')}<input type="date" ...${field('birthday')}/></label>
+    <label>${w('Anniversary (if any)')}<input type="date" ...${field('anniversary')}/></label>
+    <label>${w('Gender')}<select ...${field('gender')}><option value="">${w('Not set')}</option><option value="male">${w('Male')}</option><option value="female">${w('Female')}</option></select></label>
+    ${error && html`<p class="error" role="alert">${w.any(error)}</p>`}
+    <div class="row"><button class="main grow">${w('Save')}</button><button type="button" class="plain" onClick=${skip}>${w(cancel)}</button></div>
   </form>`;
 }
 
 const WAVE = [40, 70, 95, 60, 35, 80, 100, 55, 75, 45, 90, 65, 30, 70, 50, 85, 40, 60];
 function Message({ item, v, use, ask, attach, talk, talking, listening }) {
+  const w = useWords();
+  const day = w.day;
   const [writing, setWriting] = useState(null);
   const open = item.choices && !item.picked;
   const act = (choice, extra) => post('act', { as: v.me.id, item: item.id, choice, ...extra });
   const [numbering, setNumbering] = useState(false);
-  const them = v.goals.find((g) => g.to === item.callTo)?.name ?? 'Their';
+  const them = v.goals.find((g) => g.to === item.callTo)?.name ?? '…';
   // Only this press opens the phone's dialler. Without a number, a pretend call rings in the demo.
   const dial = (number) => { location.href = `tel:${number}`; ask(act('call', { dialled: true })); };
   const call = () => {
@@ -230,16 +263,16 @@ function Message({ item, v, use, ask, attach, talk, talking, listening }) {
   return html`<div class=${`msg ${side} ${item.kind} ${item.urgent ? 'urgent' : ''} ${open ? 'open' : ''}`}>
     ${side === 'other' && html`<span class="who">${item.fromName}</span>`}
     ${item.kind === 'voice' && html`<div class=${`player ${talking ? 'playing' : ''}`}>
-      <button aria-label=${talking ? 'Stop' : 'Play voice note'} onClick=${() => talk(item)}>${talking ? html`<${Stop}/>` : html`<${Play}/>`}</button>
+      <button aria-label=${w(talking ? 'Stop' : 'Play voice note')} onClick=${() => talk(item)}>${talking ? html`<${Stop}/>` : html`<${Play}/>`}</button>
       <span class="wave">${WAVE.map((h) => html`<i style=${`height:${h}%`}></i>`)}</span></div>`}
     ${item.text}
-    ${item.original && html`<p class="original"><small>${item.from === 'butler' ? 'Exact message' : 'Original'}</small>${item.original}</p>`}
-    ${item.task && html`<ul class="steps">${item.task.steps.map((s) => html`<li class=${s.status}><span aria-hidden="true">${{ done: '✓', no: '–', failed: '!', asking: '?', doing: '…' }[s.status]}</span><span>${s.label}${{ asking: html`<small>Waiting for your yes</small>`, no: html`<small>Not done</small>`, failed: html`<small>Didn’t work</small>` }[s.status]}</span></li>`)}</ul>
-      <small role="status">${{ working: 'Working…', asking: 'I need your answer below.', waiting: 'Waiting for a reply.', done: 'Finished.', stopped: 'Stopped.' }[item.task.state]}</small>
-      ${!['done', 'stopped'].includes(item.task.state) && html`<button class="plain" onClick=${() => ask(post('stopTask', { as: v.me.id }))}>Stop</button>`}`}
+    ${item.original && html`<p class="original"><small>${w(item.from === 'butler' ? 'Exact message' : 'Original')}</small>${item.original}</p>`}
+    ${item.task && html`<ul class="steps">${item.task.steps.map((s) => html`<li class=${s.status}><span aria-hidden="true">${{ done: '✓', no: '–', failed: '!', asking: '?', doing: '…' }[s.status]}</span><span>${s.label}${{ asking: html`<small>${w('Waiting for your yes')}</small>`, no: html`<small>${w('Not done')}</small>`, failed: html`<small>${w('Didn’t work')}</small>` }[s.status]}</span></li>`)}</ul>
+      <small role="status">${w({ working: 'Working…', asking: 'I need your answer below.', waiting: 'Waiting for a reply.', done: 'Finished.', stopped: 'Stopped.' }[item.task.state])}</small>
+      ${!['done', 'stopped'].includes(item.task.state) && html`<button class="plain" onClick=${() => ask(post('stopTask', { as: v.me.id }))}>${w('Stop')}</button>`}`}
     ${item.options && html`<ol class="options">${item.options.map((o) => html`<li><b>${o.name}</b>${o.detail && html`<br/><small>${o.detail}</small>`}</li>`)}</ol>`}
     ${item.lines && html`<ul>${item.lines.map((l) => html`<li>${l}</li>`)}</ul>`}
-    ${item.sources && html`<details><summary>Where I got this</summary>${item.sources.map((s) => html`<p>${s.text}<br/><small>${s.source}${s.day ? `, ${day(s.day)}` : ''}</small></p>`)}</details>`}
+    ${item.sources && html`<details><summary>${w('Where I got this')}</summary>${item.sources.map((s) => html`<p>${s.text}<br/><small>${s.source}${s.day ? `, ${day(s.day)}` : ''}</small></p>`)}</details>`}
     ${open && item.kind === 'details' && html`<${DetailsForm} member=${v.me} cancel="Skip" submit=${(f) => act('save', f)} skip=${() => ask(act('later'))}/>`}
     ${item.link && html`<p><a class="link" href=${item.link.url} target="_blank" rel="noreferrer">${item.link.label}</a></p>`}
     ${item.file && html`<p><a class="link" href=${`${API}/file/${item.file.id}?as=${v.me.id}`}>${item.file.name}</a></p>`}
@@ -252,72 +285,80 @@ function Message({ item, v, use, ask, attach, talk, talking, listening }) {
 }
 
 function Chat({ v, use, types, ask, talk, playing, listening }) {
+  const w = useWords();
+  const day = w.day;
   const [text, setText] = useState('');
   const [talking, setTalking] = useState(false);
   const [adding, setAdding] = useState(false);
   const box = useRef(null);
   useEffect(() => { box.current.scrollTop = box.current.scrollHeight; }, [v.feed.length, v.thinking]);
   let last = null;
-  const english = v.me.lang !== 'hi';
   return html`<div class="body" ref=${box} aria-live="polite">
-      ${!v.feed.length && html`<div class="msg">${v.homes.length ? 'Add your family in the Family tab. I’ll start once someone joins.' : 'Create a home in the Family tab, and I’ll get to work.'}</div>`}
+      ${!v.feed.length && html`<div class="msg">${w(v.homes.length ? 'Add your family in the Family tab. I’ll start once someone joins.' : 'Create a home in the Family tab, and I’ll get to work.')}</div>`}
       ${v.feed.map((item) => { const fresh = item.day !== last; last = item.day; return html`${fresh && html`<div class="day" key=${item.day}>${day(item.day)}</div>`}
         <${Message} key=${item.id} item=${item} v=${v} use=${use} ask=${ask} attach=${() => { setTalking(false); setAdding(true); }} talk=${talk} listening=${listening} talking=${playing === item.id}/>`; })}
-      ${v.thinking && html`<div class="msg">Thinking…</div>`}
+      ${v.thinking && html`<div class="msg">${w('Thinking…')}</div>`}
     </div>
     ${adding && html`<${Attach} v=${v} use=${use} types=${types} close=${() => setAdding(false)}/>`}
-    ${talking && html`<div class="say"><b>${v.replyTo ? (english ? `Your reply to ${v.replyTo}` : `${v.replyTo} ko jawaab`) : (english ? 'Talk to Aarohi' : 'Aarohi se baat karein')}</b><${Composer} voice listening=${listening} use=${use} sample=${v.feed.findLast((i) => i.kindOfCard === 'reply' && i.choices && !i.picked)?.sample} submit=${(x) => post('chat', { as: v.me.id, ...x }).then(() => setTalking(false))} cancel=${() => setTalking(false)}/></div>`}
-    ${!!v.ideas.length && !text && !talking && !adding && html`<div class="ideas" role="group" aria-label="Ideas">${v.ideas.map((idea) => html`<button key=${idea} disabled=${v.thinking} onClick=${() => ask(post('chat', { as: v.me.id, text: idea }))}>${idea}</button>`)}</div>`}
+    ${talking && html`<div class="say"><b>${v.replyTo ? w('Your reply to {name}', { name: v.replyTo }) : w('Talk to Aarohi')}</b><${Composer} voice listening=${listening} use=${use} sample=${v.feed.findLast((i) => i.kindOfCard === 'reply' && i.choices && !i.picked)?.sample} submit=${(x) => post('chat', { as: v.me.id, ...x }).then(() => setTalking(false))} cancel=${() => setTalking(false)}/></div>`}
+    ${!!v.ideas.length && !text && !talking && !adding && html`<div class="ideas" role="group" aria-label=${w('Ideas')}>${v.ideas.map((idea) => html`<button key=${idea} disabled=${v.thinking} onClick=${() => ask(post('chat', { as: v.me.id, text: idea }))}>${idea}</button>`)}</div>`}
     ${!!v.homes.length && !talking && !adding && html`<form class="bottom" onSubmit=${(e) => { e.preventDefault(); if (text.trim()) { ask(post('chat', { as: v.me.id, text })); setText(''); } }}>
-      <input aria-label="Ask Aarohi" onFocus=${() => listening(true)} onBlur=${() => listening(false)} placeholder=${v.replyTo ? (english ? `Reply to ${v.replyTo}` : 'Jawaab dein') : v.ui?.ask ?? (english ? 'Ask Aarohi' : 'Poochiye')} value=${text} onInput=${(e) => setText(e.target.value)}/>
-      ${text.trim() ? html`<button class="main">Send</button>` : html`<button type="button" class="mic" aria-label=${english ? 'Add a link or file' : 'Link ya file dein'} onClick=${() => setAdding(true)}><${Clip}/></button><button type="button" class="main mic" aria-label=${english ? 'Speak' : 'Boliye'} onClick=${() => setTalking(true)}><${Mic}/></button><button type="button" onClick=${() => ask(post('next', { as: v.me.id }))}>${v.ui?.next ?? (english ? 'What’s next?' : 'Aur kuch?')}</button>`}
+      <input aria-label=${w('Ask Aarohi')} onFocus=${() => listening(true)} onBlur=${() => listening(false)} placeholder=${v.replyTo ? w('Reply to {name}', { name: v.replyTo }) : w('Ask Aarohi')} value=${text} onInput=${(e) => setText(e.target.value)}/>
+      ${text.trim() ? html`<button class="main">${w('Send')}</button>` : html`<button type="button" class="mic" aria-label=${w('Add a link or a file')} onClick=${() => setAdding(true)}><${Clip}/></button><button type="button" class="main mic" aria-label=${w('Speak')} onClick=${() => setTalking(true)}><${Mic}/></button><button type="button" onClick=${() => ask(post('next', { as: v.me.id }))}>${w('What’s next?')}</button>`}
     </form>`}`;
 }
 
 function AddPerson({ v, home, relations, done, ask }) {
+  const w = useWords();
   const categories = [...new Set(Object.values(relations).map((r) => r.category))];
   const [category, setCategory] = useState(categories[0]);
   const [type, setType] = useState('');
   const taken = home.members.filter((m) => m.status !== 'declined').map((m) => m.id);
-  return html`<div class="card"><h3>Add someone</h3>
-    <b>Category</b><div class="pick">${categories.map((c) => html`<button aria-pressed=${c === category} onClick=${() => { setCategory(c); setType(''); }}>${c}</button>`)}</div>
-    <b>Relationship</b><div class="pick">${Object.entries(relations).filter(([, r]) => r.category === category).map(([t]) => html`<button aria-pressed=${t === type} onClick=${() => setType(t)}>${t}</button>`)}</div>
-    ${type && html`<b>Choose a contact</b>${v.contacts.filter((c) => !taken.includes(c.id)).map((c) => html`<div class="person" key=${c.id}><span class="face">${c.name[0]}</span><div>${c.name}<br/><small>+91 ${c.phone}</small></div>
-      <button class="main" aria-label=${`Invite ${c.name}`} onClick=${() => ask(post('invite', { as: v.me.id, home: home.id, to: c.id, type })).then((ok) => ok && done())}>Invite</button></div>`)}`}
-    <button class="plain" onClick=${done}>Cancel</button></div>`;
+  return html`<div class="card"><h3>${w('Add someone')}</h3>
+    <b>${w('Category')}</b><div class="pick">${categories.map((c) => html`<button aria-pressed=${c === category} onClick=${() => { setCategory(c); setType(''); }}>${w(c)}</button>`)}</div>
+    <b>${w('Relationship')}</b><div class="pick">${Object.entries(relations).filter(([, r]) => r.category === category).map(([t]) => html`<button aria-pressed=${t === type} onClick=${() => setType(t)}>${w(t)}</button>`)}</div>
+    ${type && html`<b>${w('Choose a contact')}</b>${v.contacts.filter((c) => !taken.includes(c.id)).map((c) => html`<div class="person" key=${c.id}><span class="face">${c.name[0]}</span><div>${c.name}<br/><small>+91 ${c.phone}</small></div>
+      <button class="main" aria-label=${w('Invite {name}', { name: c.name })} onClick=${() => ask(post('invite', { as: v.me.id, home: home.id, to: c.id, type })).then((ok) => ok && done())}>${w('Invite')}</button></div>`)}`}
+    <button class="plain" onClick=${done}>${w('Cancel')}</button></div>`;
 }
 
 const OFTEN = { 0: 'No goal', 1: 'Once a week', 2: '2 times a week', 3: '3 times a week', 7: 'Every day' };
 function CallNumber({ v, g }) {
+  const w = useWords();
   const [open, setOpen] = useState(false);
   if (open) return html`<${NumberForm} me=${v.me.id} to=${g.to} name=${g.name} saved=${() => setOpen(false)} cancel=${() => setOpen(false)}/>`;
   const n = numbers.get(v.me.id, g.to);
-  return html`<button class="plain number" onClick=${() => setOpen(true)}>${n ? `Real calls go to ${n}. Change` : `Add ${g.name}’s number for real calls`}</button>`;
+  return html`<button class="plain number" onClick=${() => setOpen(true)}>${n ? w('Real calls go to {number}. Change', { number: n }) : w('Add {name}’s number for real calls', { name: g.name })}</button>`;
 }
 /** The point of the app: are they really calling more? */
 function Goals({ v, ask, go }) {
-  const when = (g) => (g.ago === null ? 'No calls yet' : g.ago === 0 ? 'Last call: today' : g.ago === 1 ? 'Last call: yesterday' : `Last call: ${g.ago} days ago`);
-  return html`<section class="card goals"><h2>Call family more</h2><small>Aarohi suggests a call when you fall behind. She never calls by herself.${GUEST ? '' : ' Without a phone number, calls are pretend.'}</small>
+  const w = useWords();
+  const when = (g) => (g.ago === null ? w('No calls yet') : g.ago === 0 ? w('Last call: today') : g.ago === 1 ? w('Last call: yesterday') : w('Last call: {n} days ago', { n: g.ago }));
+  return html`<section class="card goals"><h2>${w('Call family more')}</h2><small>${w('Aarohi suggests a call when you fall behind. She never calls by herself.')}${GUEST ? '' : ` ${w('Without a phone number, calls are pretend.')}`}</small>
     ${v.goals.map((g) => html`<div class="goal" key=${g.to}><div><b>${g.name}</b><br/><small>${when(g)}</small></div>
-      <select aria-label=${`How often to call ${g.name}`} value=${g.target} onChange=${(e) => ask(post('goal', { as: v.me.id, to: g.to, target: Number(e.target.value) }))}>${Object.entries(OFTEN).map(([n, label]) => html`<option value=${n}>${label}</option>`)}</select>
-      ${!!g.target && html`<div class="bar" role="progressbar" aria-label=${`Calls with ${g.name}`} aria-valuemin="0" aria-valuemax=${g.target} aria-valuenow=${Math.min(g.done, g.target)}><i style=${`width:${Math.min(1, g.done / g.target) * 100}%`}></i></div>
-        <small>${g.done >= g.target ? 'Goal reached: ' : ''}${g.done} of ${g.target} in the last 7 days</small>`}
-      <button class=${g.target && g.done < g.target ? 'main' : ''} onClick=${() => ask(post('contact', { as: v.me.id, to: g.to })).then((ok) => ok && go('Aarohi'))}>Reach ${g.name}</button><${CallNumber} v=${v} g=${g}/></div>`)}</section>`;
+      <select aria-label=${w('How often to call {name}', { name: g.name })} value=${g.target} onChange=${(e) => ask(post('goal', { as: v.me.id, to: g.to, target: Number(e.target.value) }))}>${Object.entries(OFTEN).map(([n, label]) => html`<option value=${n}>${w(label)}</option>`)}</select>
+      ${!!g.target && html`<div class="bar" role="progressbar" aria-label=${w('Calls with {name}', { name: g.name })} aria-valuemin="0" aria-valuemax=${g.target} aria-valuenow=${Math.min(g.done, g.target)}><i style=${`width:${Math.min(1, g.done / g.target) * 100}%`}></i></div>
+        <small>${g.done >= g.target ? w('Goal reached: {done} of {target} in the last 7 days', g) : w('{done} of {target} in the last 7 days', g)}</small>`}
+      <button class=${g.target && g.done < g.target ? 'main' : ''} onClick=${() => ask(post('contact', { as: v.me.id, to: g.to })).then((ok) => ok && go('Aarohi'))}>${w('Reach {name}', { name: g.name })}</button><${CallNumber} v=${v} g=${g}/></div>`)}</section>`;
 }
 
 /** What she did, and what she may do. Behind her picture. */
 function Activity({ v, back }) {
-  return html`<div class="body activity"><button class="plain back" onClick=${back}>Back to chat</button>
-    <h2>What Aarohi did</h2><small>Only you can see this. Each label is the Sarvam model that did the work.</small>
-    ${!v.activity.length && html`<p>Nothing yet.</p>`}
-    <ul>${v.activity.map((a, i) => html`${a.day !== v.activity[i - 1]?.day && html`<li class="day">${day(a.day)}</li>`}<li>${a.text}${a.by && html`<span class="by">${a.by.map((b) => html`<i>${b}</i>`)}</span>`}</li>`)}</ul>
-    <h2>What she may do</h2>
-    <dl class="may"><dt>By herself</dt><dd>Read replies, ask a follow-up, save the main points, watch for danger, and remind you</dd>
-      <dt>Only after your yes</dt><dd>Start a conversation, send a message, link or file, and carry out steps of a plan</dd>
-      <dt>Never</dt><dd>Place a call, book or pay, or show your Vault to someone you haven’t chosen</dd></dl></div>`;
+  const w = useWords();
+  const day = w.day;
+  return html`<div class="body activity"><button class="plain back" onClick=${back}>${w('Back to chat')}</button>
+    <h2>${w('What Aarohi did')}</h2><small>${w('Only you can see this. Each label is the Sarvam model that did the work.')}</small>
+    ${!v.activity.length && html`<p>${w('Nothing yet.')}</p>`}
+    <ul>${v.activity.map((a, i) => html`${a.day !== v.activity[i - 1]?.day && html`<li class="day">${day(a.day)}</li>`}<li>${w.any(a.text)}${a.by && html`<span class="by">${a.by.map((b) => html`<i>${b}</i>`)}</span>`}</li>`)}</ul>
+    <h2>${w('What she may do')}</h2>
+    <dl class="may"><dt>${w('By herself')}</dt><dd>${w('Read replies, ask a follow-up, save the main points, watch for danger, and remind you')}</dd>
+      <dt>${w('Only after your yes')}</dt><dd>${w('Start a conversation, send a message, link or file, and carry out steps of a plan')}</dd>
+      <dt>${w('Never')}</dt><dd>${w('Place a call, book or pay, or show your Vault to someone you haven’t chosen')}</dd></dl></div>`;
 }
 
 function Family({ v, relations, away, inviteOut, ask, go }) {
+  const w = useWords();
+  const day = w.day;
   const [name, setName] = useState('');
   const [adding, setAdding] = useState(null);
   const [editing, setEditing] = useState(null);
@@ -326,28 +367,32 @@ function Family({ v, relations, away, inviteOut, ask, go }) {
     ${!!v.goals.length && html`<${Goals} v=${v} ask=${ask} go=${go}/>`}
     ${v.homes.map((h) => html`<h2 key=${h.id}>${h.name}</h2>
       ${h.members.map((m) => html`<div class="card" key=${m.id}><div class="person"><span class="face">${m.name[0]}</span>
-        <div><b>${m.id === v.me.id ? 'You' : m.name}</b><br/><small>${m.status === 'accepted' ? [m.relation, m.birthday ? `birthday ${day(m.birthday)}` : m.id !== v.me.id && 'birthday not added yet', m.anniversary && `anniversary ${day(m.anniversary)}`].filter(Boolean).join(', ') : `${m.relation}, ${m.status === 'invited' ? 'waiting for an answer' : 'said no'}`}</small></div>
+        <div><b>${m.id === v.me.id ? w('You') : m.name}</b><br/><small>${m.status === 'accepted' ? [m.relation && w(m.relation), m.birthday ? w('birthday {date}', { date: day(m.birthday) }) : m.id !== v.me.id && w('birthday not added yet'), m.anniversary && w('anniversary {date}', { date: day(m.anniversary) })].filter(Boolean).join(', ') : `${w(m.relation ?? '')}, ${w(m.status === 'invited' ? 'waiting for an answer' : 'said no')}`}</small></div>
         </div>
-        ${!GUEST && m.id !== v.me.id && m.status !== 'declined' && (away.includes(m.id) ? html`<small>On their own phone now</small>` : html`<button onClick=${() => inviteOut(m.id)}>Invite ${m.name.split(' ')[0]} on their own phone</button>`)}
-        ${m.id === v.me.id && (editing === m.id ? html`<${DetailsForm} member=${m} submit=${(f) => post('details', { as: v.me.id, ...f }).then(() => setEditing(null))} skip=${() => setEditing(null)}/>` : html`<button class="plain" onClick=${() => setEditing(m.id)}>Edit my dates</button>`)}
+        ${!GUEST && m.id !== v.me.id && m.status !== 'declined' && (away.includes(m.id) ? html`<small>${w('On their own phone now')}</small>` : html`<button onClick=${() => inviteOut(m.id)}>${w('Invite {name} on their own phone', { name: m.name.split(' ')[0] })}</button>`)}
+        ${m.id === v.me.id && (editing === m.id ? html`<${DetailsForm} member=${m} submit=${(f) => post('details', { as: v.me.id, ...f }).then(() => setEditing(null))} skip=${() => setEditing(null)}/>` : html`<button class="plain" onClick=${() => setEditing(m.id)}>${w('Edit my dates')}</button>`)}
       </div>`)}
-      ${GUEST ? '' : adding === h.id ? html`<${AddPerson} v=${v} home=${h} relations=${relations} ask=${ask} done=${() => setAdding(null)}/>` : html`<button class="main" onClick=${() => setAdding(h.id)}>Add someone</button>`}`)}
+      ${GUEST ? '' : adding === h.id ? html`<${AddPerson} v=${v} home=${h} relations=${relations} ask=${ask} done=${() => setAdding(null)}/>` : html`<button class="main" onClick=${() => setAdding(h.id)}>${w('Add someone')}</button>`}`)}
     ${GUEST ? '' : !v.homes.length || another ? html`<form class="card" onSubmit=${(e) => { e.preventDefault(); ask(post('createHome', { as: v.me.id, name })).then((ok) => { if (ok) { setName(''); setAnother(false); } }); }}>
-      <h2>Create a home</h2><label>Name<input value=${name} placeholder="Sharmas" onInput=${(e) => setName(e.target.value)}/></label><button class="main">Create home</button></form>`
-      : html`<button class="plain" onClick=${() => setAnother(true)}>Create another home</button>`}
+      <h2>${w('Create a home')}</h2><label>${w('Name')}<input value=${name} placeholder=${w('Sharmas')} onInput=${(e) => setName(e.target.value)}/></label><button class="main">${w('Create home')}</button></form>`
+      : html`<button class="plain" onClick=${() => setAnother(true)}>${w('Create another home')}</button>`}
   </div>`;
 }
 
 function Notes({ v, ask }) {
+  const w = useWords();
+  const day = w.day;
   const about = Object.groupBy(v.memories, (m) => m.name);
-  return html`<div class="body"><h2>Notes</h2><small>What Aarohi remembers for you. Only you can see this.</small>
-    ${!v.memories.length && html`<p>Nothing yet. I save the main points when someone replies to you.</p>`}
-    ${Object.entries(about).map(([name, list]) => html`<div class="card" key=${name}><h3>${name}</h3>
-      ${list.map((m) => html`<div class="person" key=${m.id}><div>${m.text}<br/><small>${m.text.includes(m.source) ? '' : `“${m.source}”, `}saved ${day(m.day)}${m.due ? html`<br/><b>Reminder: ${day(m.due)}</b>` : ''}${m.todo ? html`<br/><b>${m.todo === 'open' ? 'To do' : 'Done'}</b>` : ''}</small></div><button class="plain" aria-label=${`Forget: ${m.text}`} onClick=${() => ask(post('forget', { as: v.me.id, id: m.id }))}>Forget</button></div>`)}</div>`)}
+  return html`<div class="body"><h2>${w('Notes')}</h2><small>${w('What Aarohi remembers for you. Only you can see this.')}</small>
+    ${!v.memories.length && html`<p>${w('Nothing yet. I save the main points when someone replies to you.')}</p>`}
+    ${Object.entries(about).map(([name, list]) => html`<div class="card" key=${name}><h3>${name === 'You' ? w('You') : name}</h3>
+      ${list.map((m) => html`<div class="person" key=${m.id}><div>${m.text}<br/><small>${m.text.includes(m.source) ? '' : `“${m.source}”, `}${w('saved {date}', { date: day(m.day) })}${m.due ? html`<br/><b>${w('Reminder: {date}', { date: day(m.due) })}</b>` : ''}${m.todo ? html`<br/><b>${w(m.todo === 'open' ? 'To do' : 'Done')}</b>` : ''}</small></div><button class="plain" aria-label=${`${w('Forget')}: ${m.text}`} onClick=${() => ask(post('forget', { as: v.me.id, id: m.id }))}>${w('Forget')}</button></div>`)}</div>`)}
   </div>`;
 }
 
 function Tracks({ v, ask, use, repeats, listening }) {
+  const w = useWords();
+  const day = w.day;
   const people = [...new Map(v.homes.flatMap((h) => h.members).filter((m) => m.status === 'accepted' && m.id !== v.me.id).map((m) => [m.id, m])).values()];
   const [mode, setMode] = useState('list');
   const [f, setF] = useState(null);
@@ -356,29 +401,29 @@ function Tracks({ v, ask, use, repeats, listening }) {
   const top = useRef(null);
   useEffect(() => { if (top.current) top.current.scrollTop = 0; }, [mode]);
   async function read({ text }) {
-    if (!text) throw new Error('I couldn’t make out any words. Type them instead.');
+    if (!text) throw new Error(w('I couldn’t make out any words. Type them instead.'));
     const res = await fetch(`${API}/draft-track`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ as: v.me.id, text }) });
     const draft = await res.json();
     if (!res.ok) throw new Error(draft.error);
     setF({ ...blank, ...draft }); setMode('form');
   }
-  return html`<div class="body" ref=${top}><h2>Tracks</h2>
-    ${mode === 'list' && html`<p>Tell me what to remind you about, and when.</p>
-      <button class="main speak" onClick=${() => setMode('voice')}><${Mic}/>Record a reminder</button><button class="plain" onClick=${() => { setF(blank); setMode('form'); }}>Type it instead</button>
-      <h3>Coming up</h3>
-      ${!v.upcoming.length && html`<p>No reminders yet.</p>`}
-      ${v.upcoming.map((u) => html`<div class="card track" key=${u.id}><div class="when"><b>${day(u.date, { day: 'numeric' })}</b>${day(u.date, { month: 'short' })}</div><div><b>${u.text}</b><br/><small>${day(u.date, { weekday: 'long' })}, ${u.repeat}</small>
-        ${u.kind !== 'family' && html`<div class="row"><input class="grow" type="date" aria-label=${`Date for ${u.text}`} min=${v.today} value=${u.date} onChange=${(e) => e.target.value && ask(post('moveReminder', { as: v.me.id, id: u.id, date: e.target.value }))}/>
-          <button class="plain" aria-label=${`${u.kind === 'todo' ? 'Done' : 'Remove'}: ${u.text}`} onClick=${() => ask(post({ track: 'removeTrack', todo: 'finishTodo' }[u.kind] ?? 'forget', { as: v.me.id, id: u.id }))}>${u.kind === 'todo' ? 'Done' : 'Remove'}</button></div>`}</div></div>`)}`}
-    ${mode === 'voice' && html`<p>For example: “Papa se roz ghar ke construction ke baare mein poochna”.</p>
-      <${Composer} voice listening=${listening} use=${use} action="Next" sample="Papa se roz ghar ke construction ke baare mein poochna" submit=${read} cancel=${() => setMode('list')}/>`}
-    ${mode === 'form' && html`<p>Check the details before saving.</p><form class="card" onSubmit=${(e) => { e.preventDefault(); ask(post('addTrack', { as: v.me.id, ...f })).then((ok) => ok && setMode('list')); }}>
-      <label>What about?<input ...${field('name')} placeholder="construction of my home"/></label>
-      <label>Ask someone?<select ...${field('who')}><option value="">No, just remind me</option>${people.map((p) => html`<option value=${p.id}>${p.name}${p.relation ? ` (${p.relation})` : ''}</option>`)}</select></label>
-      <label>Date<input type="date" min=${v.today} ...${field('date')}/></label>
-      <label>Repeat<select ...${field('repeat')}>${Object.entries(repeats).map(([id, t]) => html`<option value=${id}>${t[0].toUpperCase() + t.slice(1)}</option>`)}</select></label>
-      ${f.who && html`<label>The question (optional)<input ...${field('question')} placeholder="Ghar ka kaam kahan tak pahuncha?"/></label>`}
-      <div class="row"><button class="main grow">Save reminder</button><button type="button" class="plain" onClick=${() => setMode('list')}>Cancel</button></div></form>`}
+  return html`<div class="body" ref=${top}><h2>${w('Tracks')}</h2>
+    ${mode === 'list' && html`<p>${w('Tell me what to remind you about, and when.')}</p>
+      <button class="main speak" onClick=${() => setMode('voice')}><${Mic}/>${w('Record a reminder')}</button><button class="plain" onClick=${() => { setF(blank); setMode('form'); }}>${w('Type it instead')}</button>
+      <h3>${w('Coming up')}</h3>
+      ${!v.upcoming.length && html`<p>${w('No reminders yet.')}</p>`}
+      ${v.upcoming.map((u) => html`<div class="card track" key=${u.id}><div class="when"><b>${day(u.date, { day: 'numeric' })}</b>${day(u.date, { month: 'short' })}</div><div><b>${u.text}</b><br/><small>${day(u.date, { weekday: 'long' })}, ${w(u.repeat)}</small>
+        ${u.kind !== 'family' && html`<div class="row"><input class="grow" type="date" aria-label=${`${w('Date')}: ${u.text}`} min=${v.today} value=${u.date} onChange=${(e) => e.target.value && ask(post('moveReminder', { as: v.me.id, id: u.id, date: e.target.value }))}/>
+          <button class="plain" aria-label=${`${w(u.kind === 'todo' ? 'Done' : 'Remove')}: ${u.text}`} onClick=${() => ask(post({ track: 'removeTrack', todo: 'finishTodo' }[u.kind] ?? 'forget', { as: v.me.id, id: u.id }))}>${w(u.kind === 'todo' ? 'Done' : 'Remove')}</button></div>`}</div></div>`)}`}
+    ${mode === 'voice' && html`<p>${w('For example: “Papa se roz ghar ke construction ke baare mein poochna”.')}</p>
+      <${Composer} voice listening=${listening} use=${use} action="Next" sample=${w('Papa se roz ghar ke construction ke baare mein poochna')} submit=${read} cancel=${() => setMode('list')}/>`}
+    ${mode === 'form' && html`<p>${w('Check the details before saving.')}</p><form class="card" onSubmit=${(e) => { e.preventDefault(); ask(post('addTrack', { as: v.me.id, ...f })).then((ok) => ok && setMode('list')); }}>
+      <label>${w('What about?')}<input ...${field('name')} placeholder=${w('construction of my home')}/></label>
+      <label>${w('Ask someone?')}<select ...${field('who')}><option value="">${w('No, just remind me')}</option>${people.map((p) => html`<option value=${p.id}>${p.name}${p.relation ? ` (${w(p.relation)})` : ''}</option>`)}</select></label>
+      <label>${w('Date')}<input type="date" min=${v.today} ...${field('date')}/></label>
+      <label>${w('Repeat')}<select ...${field('repeat')}>${Object.entries(repeats).map(([id, t]) => html`<option value=${id}>${w(t)[0].toUpperCase() + w(t).slice(1)}</option>`)}</select></label>
+      ${f.who && html`<label>${w('The question (optional)')}<input ...${field('question')} placeholder=${w('Ghar ka kaam kahan tak pahuncha?')}/></label>`}
+      <div class="row"><button class="main grow">${w('Save reminder')}</button><button type="button" class="plain" onClick=${() => setMode('list')}>${w('Cancel')}</button></div></form>`}
   </div>`;
 }
 
@@ -392,50 +437,55 @@ Agent: R. K. Gupta, Rohini branch`;
 const EMPTY = { group: 'bank', name: '', institution: '', reference: '', nominee: '', where: '', contact: '', note: '' };
 
 function Entries({ entries, groups, labels, who, edit, remove }) {
+  const w = useWords();
   return Object.entries(groups).map(([group, title]) => [title, entries.filter((e) => e.group === group)]).filter(([, list]) => list.length).map(([title, list]) => html`<div class="card" key=${title}><h3>${title}</h3>
     ${list.map((e) => html`<div class="entry" key=${e.id}>${e.name && html`<b>${e.name}${e.institution ? `, ${e.institution}` : ''}</b>`}
       ${e.kind === 'instruction' ? html`<p>“${e.note}”</p>` : html`<dl>${['reference', 'nominee', 'where', 'contact', 'note'].filter((f) => e[f]).map((f) => html`<dt>${labels[f]}</dt><dd>${e[f]}</dd>`)}</dl>`}
-      ${e.file ? html`<a class="link" href=${`${API}/file/${e.file.id}?as=${who}`}>${e.file.name}</a>` : e.hasFile && html`<small>There is a document. Ask for access to open it.</small>`}
-      ${!!e.missing?.length && html`<p class="missing">Missing: ${e.missing.map((f) => labels[f].toLowerCase()).join(', ')}</p>`}
-      ${edit && html`<div class="row"><button class="plain" aria-label=${`Edit ${e.name || e.note}`} onClick=${() => edit(e)}>${e.missing?.length ? 'Fill in' : 'Edit'}</button><button class="plain" aria-label=${`Remove ${e.name || e.note}`} onClick=${() => confirm(`Remove “${e.name || e.note}” from your Vault?`) && remove(e)}>Remove</button></div>`}
+      ${e.file ? html`<a class="link" href=${`${API}/file/${e.file.id}?as=${who}`}>${e.file.name}</a>` : e.hasFile && html`<small>${w('There is a document. Ask for access to open it.')}</small>`}
+      ${!!e.missing?.length && html`<p class="missing">${w('Missing: {list}', { list: e.missing.map((f) => labels[f].toLowerCase()).join(', ') })}</p>`}
+      ${edit && html`<div class="row"><button class="plain" aria-label=${`${w('Edit')}: ${e.name || e.note}`} onClick=${() => edit(e)}>${w(e.missing?.length ? 'Fill in' : 'Edit')}</button><button class="plain" aria-label=${`${w('Remove')}: ${e.name || e.note}`} onClick=${() => confirm(w('Remove “{name}” from your Vault?', { name: e.name || e.note })) && remove(e)}>${w('Remove')}</button></div>`}
     </div>`)}</div>`);
 }
 
 function VaultForm({ start, groups, labels, submit, cancel }) {
+  const w = useWords();
   const [f, setF] = useState(start);
   const [error, setError] = useState('');
   const field = (name) => ({ value: f[name], onInput: (e) => setF({ ...f, [name]: e.target.value }) });
   const note = f.kind === 'instruction';
   return html`<form class="card" onSubmit=${(e) => { e.preventDefault(); submit(f).catch((x) => setError(x.message)); }}>
-    ${f.read && html`<p><b>Please check this before saving.</b> I may have misread something.</p>`}
-    ${note ? html`<label>Instruction<textarea ...${field('note')} placeholder="Contact my CA for tax matters."></textarea></label>` : html`
-      <label>${labels.name}<input ...${field('name')} placeholder="Savings account"/></label>
-      <label>Group<select ...${field('group')}>${Object.entries(groups).map(([id, t]) => html`<option value=${id}>${t}</option>`)}</select></label>
-      ${['institution', 'reference', 'nominee', 'where', 'contact'].map((k) => html`<label>${labels[k]}<input ...${field(k)} placeholder=${{ where: 'Bank locker', contact: 'Name and phone number' }[k] ?? ''}/></label>`)}
-      <label>${labels.note} (optional)<textarea ...${field('note')}></textarea></label>
-      <small>No passwords or PINs. For bank accounts I keep only the last 4 digits.</small>`}
-    ${error && html`<p class="error" role="alert">${error}</p>`}
-    <div class="row"><button class="main grow">Save</button><button type="button" class="plain" onClick=${() => cancel(f)}>Cancel</button></div></form>`;
+    ${f.read && html`<p><b>${w('Please check this before saving.')}</b> ${w('I may have misread something.')}</p>`}
+    ${note ? html`<label>${w('Instruction')}<textarea ...${field('note')} placeholder=${w('Contact my CA for tax matters.')}></textarea></label>` : html`
+      <label>${labels.name}<input ...${field('name')} placeholder=${w('Savings account')}/></label>
+      <label>${w('Group')}<select ...${field('group')}>${Object.entries(groups).map(([id, t]) => html`<option value=${id}>${t}</option>`)}</select></label>
+      ${['institution', 'reference', 'nominee', 'where', 'contact'].map((k) => html`<label>${labels[k]}<input ...${field(k)} placeholder=${w({ where: 'Bank locker', contact: 'Name and phone number' }[k] ?? '')}/></label>`)}
+      <label>${labels.note} ${w('(optional)')}<textarea ...${field('note')}></textarea></label>
+      <small>${w('No passwords or PINs. For bank accounts I keep only the last 4 digits.')}</small>`}
+    ${error && html`<p class="error" role="alert">${w.any(error)}</p>`}
+    <div class="row"><button class="main grow">${w('Save')}</button><button type="button" class="plain" onClick=${() => cancel(f)}>${w('Cancel')}</button></div></form>`;
 }
 
 function ShareVault({ v, person, groups, submit, cancel }) {
+  const w = useWords();
   const old = v.vault.contacts.find((c) => c.id === person.id);
   const [chosen, setChosen] = useState(old?.groups ?? []);
   const [files, setFiles] = useState(old?.files ?? false);
   const [error, setError] = useState('');
   const seen = v.vault.entries.filter((e) => chosen.includes(e.group));
   return html`<form class="card checks" onSubmit=${(e) => { e.preventDefault(); submit({ to: person.id, groups: chosen, files }).catch((x) => setError(x.message)); }}>
-    <h3>What can ${person.name.split(' ')[0]} see?</h3>
+    <h3>${w('What can {name} see?', { name: person.name.split(' ')[0] })}</h3>
     ${Object.entries(groups).map(([id, t]) => html`<label><input type="checkbox" checked=${chosen.includes(id)} onChange=${(e) => setChosen(e.target.checked ? [...chosen, id] : chosen.filter((g) => g !== id))}/>${t} (${v.vault.entries.filter((e) => e.group === id).length})</label>`)}
-    <label><input type="checkbox" checked=${files} onChange=${(e) => setFiles(e.target.checked)}/>Can also open the documents</label>
-    <p><b>${seen.length ? 'They will see:' : 'They will see nothing yet.'}</b> ${seen.map((e) => e.name || `“${e.note}”`).join(', ')}</p>
-    <small>Anything you add to these groups later is included too. You can take this back at any time.</small>
-    ${error && html`<p class="error" role="alert">${error}</p>`}
-    <div class="row"><button class="main grow">${old ? 'Save access' : 'Share'}</button><button type="button" class="plain" onClick=${cancel}>Cancel</button></div></form>`;
+    <label><input type="checkbox" checked=${files} onChange=${(e) => setFiles(e.target.checked)}/>${w('Can also open the documents')}</label>
+    <p><b>${w(seen.length ? 'They will see:' : 'They will see nothing yet.')}</b> ${seen.map((e) => e.name || `“${e.note}”`).join(', ')}</p>
+    <small>${w('Anything you add to these groups later is included too. You can take this back at any time.')}</small>
+    ${error && html`<p class="error" role="alert">${w.any(error)}</p>`}
+    <div class="row"><button class="main grow">${w(old ? 'Save access' : 'Share')}</button><button type="button" class="plain" onClick=${cancel}>${w('Cancel')}</button></div></form>`;
 }
 
 /** The Legacy Vault: important records, who may see them, and who did. */
 function Vault({ v, ask, state, listening }) {
+  const w = useWords();
+  const day = w.day;
   const [mode, setMode] = useState('home');
   const [form, setForm] = useState(null);
   const [person, setPerson] = useState(null);
@@ -443,7 +493,8 @@ function Vault({ v, ask, state, listening }) {
   const [error, setError] = useState('');
   const top = useRef(null);
   const { vault } = v;
-  const [groups, labels] = [state.vaultGroups, state.vaultLabels];
+  const inWords = (names) => Object.fromEntries(Object.entries(names).map(([id, name]) => [id, w(name)]));
+  const [groups, labels] = [inWords(state.vaultGroups), inWords(state.vaultLabels)];
   const as = { as: v.me.id };
   const family = [...new Map(v.homes.flatMap((h) => h.members).filter((m) => m.status === 'accepted' && m.id !== v.me.id).map((m) => [m.id, m])).values()];
   const go = (m) => { setError(''); setMode(m); };
@@ -472,38 +523,38 @@ function Vault({ v, ask, state, listening }) {
     setBusy(false);
   }
   const [readIt, setReadIt] = useState(true);
-  const back = html`<button class="plain back" onClick=${() => go('home')}>Back</button>`;
+  const back = html`<button class="plain back" onClick=${() => go('home')}>${w('Back')}</button>`;
   const shared = vault.shared.find((s) => s.id === person && s.entries);
-  if (mode === 'shared') return html`<div class="body" ref=${top}><button class="plain back" onClick=${() => { ask(post('vaultClose', { ...as, owner: person })); go('home'); }}>Close</button>
-    ${shared ? html`<h2>${shared.name}’s Legacy Summary</h2><p class="overview">${shared.overview}</p><${Entries} entries=${shared.entries} groups=${groups} labels=${labels} who=${v.me.id}/><small>Only what ${shared.name} chose to share. It is a guide, not a will or legal advice. ${shared.name} can see when you open it.</small>` : html`<p>This is no longer shared with you.</p>`}</div>`;
+  if (mode === 'shared') return html`<div class="body" ref=${top}><button class="plain back" onClick=${() => { ask(post('vaultClose', { ...as, owner: person })); go('home'); }}>${w('Close')}</button>
+    ${shared ? html`<h2>${w('{name}’s Legacy Summary', { name: shared.name })}</h2><p class="overview">${shared.overview}</p><${Entries} entries=${shared.entries} groups=${groups} labels=${labels} who=${v.me.id}/><small>${w('Only what {name} chose to share. It is a guide, not a will or legal advice. {name} can see when you open it.', { name: shared.name })}</small>` : html`<p>${w('This is no longer shared with you.')}</p>`}</div>`;
   return html`<div class="body" ref=${top}>
-    ${mode === 'home' && html`<h2>Vault</h2><p>What your family would need to know: what you have, where it is, and whom to contact.</p>
-      ${vault.shared.map((s) => html`<div class="card" key=${s.id}><div class="person"><span class="face">${s.name[0]}</span><div><b>${s.name}’s Legacy Summary</b><br/><small>Shared with you</small></div><button class="main" aria-label=${`Open ${s.name}’s Legacy Summary`} onClick=${() => ask(post('vaultOpen', { ...as, owner: s.id })).then((ok) => { if (ok) { setPerson(s.id); go('shared'); } })}>Open</button></div></div>`)}
-      <button class="main" onClick=${() => go('add')}>Add something</button>
-      ${!!vault.entries.length && html`<button onClick=${() => { ask(post('vaultSummary', as)); go('summary'); }}>Generate Legacy Summary</button>`}
+    ${mode === 'home' && html`<h2>${w('Vault')}</h2><p>${w('What your family would need to know: what you have, where it is, and whom to contact.')}</p>
+      ${vault.shared.map((s) => html`<div class="card" key=${s.id}><div class="person"><span class="face">${s.name[0]}</span><div><b>${w('{name}’s Legacy Summary', { name: s.name })}</b><br/><small>${w('Shared with you')}</small></div><button class="main" aria-label=${`${w('Open')}: ${s.name}`} onClick=${() => ask(post('vaultOpen', { ...as, owner: s.id })).then((ok) => { if (ok) { setPerson(s.id); go('shared'); } })}>${w('Open')}</button></div></div>`)}
+      <button class="main" onClick=${() => go('add')}>${w('Add something')}</button>
+      ${!!vault.entries.length && html`<button onClick=${() => { ask(post('vaultSummary', as)); go('summary'); }}>${w('Generate Legacy Summary')}</button>`}
       <${Entries} entries=${vault.entries} groups=${groups} labels=${labels} who=${v.me.id} edit=${(e) => { setForm(e); go('form'); }} remove=${(e) => ask(post('vaultRemove', { ...as, id: e.id }))}/>
-      <h3>Legacy contacts</h3>
-      ${!family.length && html`<p>Add your family in the Family tab first.</p>`}
-      ${family.map((m) => { const c = vault.contacts.find((x) => x.id === m.id); return html`<div class="card" key=${m.id}><div class="person"><span class="face">${m.name[0]}</span><div><b>${m.name}</b><br/><small>${c ? `Can see ${c.groups.map((g) => groups[g].toLowerCase()).join(', ')}${c.files ? ', and open documents' : ''}` : 'Can’t see anything'}</small></div></div>
-        <div class="row"><button class=${c ? '' : 'main'} aria-label=${`${c ? 'Change access for' : 'Give access to'} ${m.name}`} onClick=${() => { setPerson(m.id); go('share'); }}>${c ? 'Change' : 'Give access'}</button>${c && html`<button class="plain" aria-label=${`Remove access for ${m.name}`} onClick=${() => ask(post('vaultRevoke', { ...as, to: m.id }))}>Remove access</button>`}</div></div>`; })}
-      ${!!vault.history.length && html`<details><summary>History</summary>${vault.history.map((h) => html`<p>${h.text}<br/><small>${day(h.day)}, ${h.time}</small></p>`)}</details>`}`}
-    ${mode === 'add' && html`${back}<h2>Add something</h2>
-      <div class="card"><h3>A document</h3>${busy ? html`<p role="status">Reading it…</p>` : html`<div class="checks"><label><input type="checkbox" checked=${readIt} onChange=${(e) => setReadIt(e.target.checked)}/>Let Aarohi read it and fill in the details</label></div>
-        <small>To be read, it goes to Sarvam, which can keep it for up to 8 days. Untick this to only store it. This is a demo, so please don’t add real papers.</small>
-        <label>Photo, PDF or Word file<input type="file" accept=${state.fileTypes} onChange=${(e) => upload(e.target.files[0], readIt)}/></label>
-        <button onClick=${() => upload(new File([SAMPLE], 'Sample life insurance policy.txt'), true)}>Use a sample policy</button>`}</div>
-      ${error && html`<p class="error" role="alert">${error}</p>`}
-      <button class="main speak" disabled=${busy} onClick=${() => go('tell')}><${Mic}/>Tell me about it</button>
-      <button disabled=${busy} onClick=${() => { setForm(EMPTY); go('form'); }}>Type the details</button>
-      <button disabled=${busy} onClick=${() => { setForm({ ...EMPTY, kind: 'instruction', group: '' }); go('form'); }}>Add an instruction</button>`}
-    ${mode === 'tell' && html`${back}<h2>Tell me about it</h2><p>For example: “My life insurance policy is with LIC. The papers are in the bank locker.”</p>
-      <${Composer} voice listening=${listening} use=${state.use} action="Next" sample="My life insurance policy is with LIC. The papers are in the bank locker." submit=${async ({ text }) => { if (!text) throw new Error('I couldn’t make out any words. Type them instead.'); setForm({ ...EMPTY, ...(await draft({ text })), read: true }); go('form'); }} cancel=${() => go('add')}/>`}
-    ${mode === 'form' && html`<h2>${form.kind === 'instruction' ? 'Instruction' : 'Details'}</h2><${VaultForm} start=${form} groups=${groups} labels=${labels} submit=${({ read, missing, file, ...f }) => post('vaultSave', { ...as, ...f, ...(typeof file === 'string' ? { file } : {}) }).then(() => go('home'))}
+      <h3>${w('Legacy contacts')}</h3>
+      ${!family.length && html`<p>${w('Add your family in the Family tab first.')}</p>`}
+      ${family.map((m) => { const c = vault.contacts.find((x) => x.id === m.id); return html`<div class="card" key=${m.id}><div class="person"><span class="face">${m.name[0]}</span><div><b>${m.name}</b><br/><small>${c ? w(c.files ? 'Can see {list}, and open documents' : 'Can see {list}', { list: c.groups.map((g) => groups[g].toLowerCase()).join(', ') }) : w('Can’t see anything')}</small></div></div>
+        <div class="row"><button class=${c ? '' : 'main'} aria-label=${`${w(c ? 'Change' : 'Give access')}: ${m.name}`} onClick=${() => { setPerson(m.id); go('share'); }}>${w(c ? 'Change' : 'Give access')}</button>${c && html`<button class="plain" aria-label=${`${w('Remove access')}: ${m.name}`} onClick=${() => ask(post('vaultRevoke', { ...as, to: m.id }))}>${w('Remove access')}</button>`}</div></div>`; })}
+      ${!!vault.history.length && html`<details><summary>${w('History')}</summary>${vault.history.map((h) => html`<p>${w.any(h.text)}<br/><small>${day(h.day)}, ${h.time}</small></p>`)}</details>`}`}
+    ${mode === 'add' && html`${back}<h2>${w('Add something')}</h2>
+      <div class="card"><h3>${w('A document')}</h3>${busy ? html`<p role="status">${w('Reading it…')}</p>` : html`<div class="checks"><label><input type="checkbox" checked=${readIt} onChange=${(e) => setReadIt(e.target.checked)}/>${w('Let Aarohi read it and fill in the details')}</label></div>
+        <small>${w('To be read, it goes to Sarvam, which can keep it for up to 8 days. Untick this to only store it. This is a demo, so please don’t add real papers.')}</small>
+        <label>${w('Photo, PDF or Word file')}<input type="file" accept=${state.fileTypes} onChange=${(e) => upload(e.target.files[0], readIt)}/></label>
+        <button onClick=${() => upload(new File([SAMPLE], 'Sample life insurance policy.txt'), true)}>${w('Use a sample policy')}</button>`}</div>
+      ${error && html`<p class="error" role="alert">${w.any(error)}</p>`}
+      <button class="main speak" disabled=${busy} onClick=${() => go('tell')}><${Mic}/>${w('Tell me about it')}</button>
+      <button disabled=${busy} onClick=${() => { setForm(EMPTY); go('form'); }}>${w('Type the details')}</button>
+      <button disabled=${busy} onClick=${() => { setForm({ ...EMPTY, kind: 'instruction', group: '' }); go('form'); }}>${w('Add an instruction')}</button>`}
+    ${mode === 'tell' && html`${back}<h2>${w('Tell me about it')}</h2><p>${w('For example: “My life insurance policy is with LIC. The papers are in the bank locker.”')}</p>
+      <${Composer} voice listening=${listening} use=${state.use} action="Next" sample=${w('My life insurance policy is with LIC. The papers are in the bank locker.')} submit=${async ({ text }) => { if (!text) throw new Error(w('I couldn’t make out any words. Type them instead.')); setForm({ ...EMPTY, ...(await draft({ text })), read: true }); go('form'); }} cancel=${() => go('add')}/>`}
+    ${mode === 'form' && html`<h2>${w(form.kind === 'instruction' ? 'Instruction' : 'Details')}</h2><${VaultForm} start=${form} groups=${groups} labels=${labels} submit=${({ read, missing, file, ...f }) => post('vaultSave', { ...as, ...f, ...(typeof file === 'string' ? { file } : {}) }).then(() => go('home'))}
       cancel=${(f) => { if (typeof f.file === 'string') post('vaultDrop', { ...as, file: f.file }).catch(() => {}); go('home'); }}/>`}
-    ${mode === 'share' && html`<h2>Legacy contact</h2><${ShareVault} v=${v} person=${family.find((m) => m.id === person)} groups=${groups} submit=${(x) => post('vaultShare', { ...as, ...x }).then(() => go('home'))} cancel=${() => go('home')}/>`}
-    ${mode === 'summary' && html`${back}<h2>Your Legacy Summary</h2><p class="overview">${vault.overview}</p><${Entries} entries=${vault.entries} groups=${groups} labels=${labels} who=${v.me.id}/>
-      <small>Only you can see this until you give someone access. It is a guide, not a will or legal advice.</small>
-      ${family.map((m) => html`<button key=${m.id} class="main" onClick=${() => { setPerson(m.id); go('share'); }}>Share with ${m.name.split(' ')[0]}</button>`)}`}
+    ${mode === 'share' && html`<h2>${w('Legacy contact')}</h2><${ShareVault} v=${v} person=${family.find((m) => m.id === person)} groups=${groups} submit=${(x) => post('vaultShare', { ...as, ...x }).then(() => go('home'))} cancel=${() => go('home')}/>`}
+    ${mode === 'summary' && html`${back}<h2>${w('Your Legacy Summary')}</h2><p class="overview">${vault.overview}</p><${Entries} entries=${vault.entries} groups=${groups} labels=${labels} who=${v.me.id}/>
+      <small>${w('Only you can see this until you give someone access. It is a guide, not a will or legal advice.')}</small>
+      ${family.map((m) => html`<button key=${m.id} class="main" onClick=${() => { setPerson(m.id); go('share'); }}>${w('Share with {name}', { name: m.name.split(' ')[0] })}</button>`)}`}
   </div>`;
 }
 
@@ -519,6 +570,7 @@ function Login({ ask }) {
 }
 
 function Phone({ v, two, state: all, ask, inviteOut }) {
+  const w = wordsFor(v.me.lang);
   const state = { ...all, use: { ...all.use, as: v.me.id, locale: v.locale, away: all.away } };
   const [tab, setTab] = useState('Aarohi');
   const [listening, setListening] = useState(false);
@@ -532,26 +584,26 @@ function Phone({ v, two, state: all, ask, inviteOut }) {
   const speaking = v.feed.find((i) => i.id === playing)?.from === 'butler';
   const mood = listening ? 'listen' : speaking ? 'talk' : v.thinking ? 'think' : v.feed.slice(-4).findLast((i) => i.mood)?.mood ?? '';
   const as = { as: v.me.id };
-  return html`<div class=${`phone ${two ? 'two' : ''}`}>
+  return html`<${Lang.Provider} value=${v.me.lang}><div class=${`phone ${two ? 'two' : ''}`} lang=${LOCALE(v.me.lang)}>
     ${!v.me.loggedIn ? html`<${Login} ask=${ask}/>` : html`
-      <div class="head"><button class="who-am-i" aria-expanded=${tab === 'Activity'} aria-label=${`${state.helper}, ${v.me.name.split(' ')[0]}’s assistant. ${v.status}. See what she did`} onClick=${() => setTab(tab === 'Activity' ? 'Aarohi' : 'Activity')}><${Aarohi} mood=${mood}/>
-        <span><b>${state.helper}</b><span>${v.me.name.split(' ')[0]}’s assistant</span><small class=${v.busy ? 'busy' : ''}>${v.status}</small><u>See activity</u></span></button>
-        <select class="lang" aria-label="Aarohi’s language" value=${v.me.lang} onChange=${(e) => ask(post('lang', { ...as, lang: e.target.value }))}>${Object.entries(state.languages[v.me.lang] ? state.languages : { ...state.languages, [v.me.lang]: v.me.lang }).map(([id, name]) => html`<option value=${id}>${name}</option>`)}</select></div>
-      ${v.invitations.map((i) => html`<div class="body" style="flex:none" key=${i.id}><div class="card"><h3>${i.by} invites you to ${i.name}</h3>
-        <small>Aarohi will pass on questions from people in this home. What you send, and the main points from it, including about your health, go to the person who asked. You can always say “Abhi nahi”.</small>
-        <div class="row"><button class="main grow" onClick=${() => ask(post('respond', { ...as, home: i.id, accept: true }))}>Accept</button><button onClick=${() => ask(post('respond', { ...as, home: i.id, accept: false }))}>No thanks</button></div></div></div>`)}
+      <div class="head"><button class="who-am-i" aria-expanded=${tab === 'Activity'} aria-label=${`${state.helper}, ${w('{name}’s assistant', { name: v.me.name.split(' ')[0] })}. ${v.status}. ${w('See activity')}`} onClick=${() => setTab(tab === 'Activity' ? 'Aarohi' : 'Activity')}><${Aarohi} mood=${mood}/>
+        <span><b>${state.helper}</b><span>${w('{name}’s assistant', { name: v.me.name.split(' ')[0] })}</span><small class=${v.busy ? 'busy' : ''}>${v.status}</small><u>${w('See activity')}</u></span></button>
+        <select class="lang" aria-label=${w('Aarohi’s language')} value=${v.me.lang} onChange=${(e) => ask(post('lang', { ...as, lang: e.target.value }))}>${Object.entries(state.languages[v.me.lang] ? state.languages : { ...state.languages, [v.me.lang]: v.me.lang }).map(([id, name]) => html`<option value=${id}>${name}</option>`)}</select></div>
+      ${v.invitations.map((i) => html`<div class="body" style="flex:none" key=${i.id}><div class="card"><h3>${w('{name} invites you to {home}', { name: i.by, home: i.name })}</h3>
+        <small>${w('Aarohi will pass on questions from people in this home. What you send, and the main points from it, including about your health, go to the person who asked. You can always say no.')}</small>
+        <div class="row"><button class="main grow" onClick=${() => ask(post('respond', { ...as, home: i.id, accept: true }))}>${w('Accept')}</button><button onClick=${() => ask(post('respond', { ...as, home: i.id, accept: false }))}>${w('No thanks')}</button></div></div></div>`)}
       ${tab === 'Aarohi' && html`<${Chat} v=${v} types=${state.fileTypes} use=${state.use} ask=${ask} talk=${talk} playing=${playing} listening=${setListening}/>`}
       ${tab === 'Activity' && html`<${Activity} v=${v} back=${() => setTab('Aarohi')}/>`}
       ${tab === 'Family' && html`<${Family} v=${v} relations=${state.relations} away=${state.away} inviteOut=${inviteOut} ask=${ask} go=${setTab}/>`}
       ${tab === 'Notes' && html`<${Notes} v=${v} ask=${ask}/>`}
       ${tab === 'Tracks' && html`<${Tracks} v=${v} ask=${ask} use=${state.use} repeats=${state.repeats} listening=${setListening}/>`}
       ${tab === 'Vault' && html`<${Vault} v=${v} ask=${ask} state=${state} listening=${setListening}/>`}
-      <nav class="tabs">${['Aarohi', 'Family', 'Notes', 'Tracks', 'Vault'].map((t) => html`<button aria-current=${t === tab ? 'page' : null} onClick=${() => setTab(t)}>${t}</button>`)}</nav>`}
+      <nav class="tabs">${['Aarohi', 'Family', 'Notes', 'Tracks', 'Vault'].map((t) => html`<button aria-current=${t === tab ? 'page' : null} onClick=${() => setTab(t)}>${w(t)}</button>`)}</nav>`}
     ${v.call && html`<div class="calling"><span class="face">${v.call.name[0]}</span><h2>${v.call.name}</h2>
-      <p>${v.call.state === 'connected' ? 'On the call (pretend: there is no sound)' : v.call.mine ? 'Calling…' : 'is calling you'}</p>
-      <div class="row">${v.call.state === 'ringing' && !v.call.mine && html`<button onClick=${() => ask(post('call', { ...as, do: 'accept' }))}>Answer</button>`}
-      <button class="end" onClick=${() => ask(post('call', { ...as, do: 'end' }))}>${v.call.state === 'ringing' && !v.call.mine ? 'Decline' : 'End call'}</button></div></div>`}
-  </div>`;
+      <p>${w(v.call.state === 'connected' ? 'On the call (pretend: there is no sound)' : v.call.mine ? 'Calling…' : 'is calling you')}</p>
+      <div class="row">${v.call.state === 'ringing' && !v.call.mine && html`<button onClick=${() => ask(post('call', { ...as, do: 'accept' }))}>${w('Answer')}</button>`}
+      <button class="end" onClick=${() => ask(post('call', { ...as, do: 'end' }))}>${w(v.call.state === 'ringing' && !v.call.mine ? 'Decline' : 'End call')}</button></div></div>`}
+  </div><//>`;
 }
 
 const STORY = {
@@ -690,11 +742,12 @@ function GuestApp() {
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 5000); return () => clearTimeout(t); }, [toast]);
   const ask = (promise) => promise.then(() => true, (e) => { setToast(e.message); return false; });
   const v = state && Object.values(state.views)[0];
-  if (problem) return html`<main class="own"><div class="phone two"><div class="body welcome"><${Aarohi} mood="concern"/><p role="alert">${problem}</p></div></div></main>`;
+  const w = wordsFor(v?.me.lang ?? 'en');
+  if (problem) return html`<main class="own"><div class="phone two"><div class="body welcome"><${Aarohi} mood="concern"/><p role="alert">${w.any(problem)}</p></div></div></main>`;
   if (hello && !joined) return html`<main class="own"><div class="phone two"><div class="body welcome"><${Aarohi} mood="happy"/><h2>${hello.title}</h2>${hello.lines.map((l) => html`<p>${l}</p>`)}
     <button class="main" onClick=${() => send('join').then(enter, (e) => setProblem(e.message))}>${hello.join}</button></div></div></main>`;
   if (!v) return html`<p style="padding:24px">Loading…</p>`;
-  return html`<main class="own"><${Phone} two v=${v} state=${state} ask=${ask}/></main>${toast && html`<div class="toast" role="alert">${toast}</div>`}`;
+  return html`<main class="own"><${Phone} two v=${v} state=${state} ask=${ask}/></main>${toast && html`<div class="toast" role="alert">${w.any(toast)}</div>`}`;
 }
 
 function App() {

@@ -154,7 +154,7 @@ export function inTheirLanguage<V extends View>(view: V, wording: Wording) {
   const ui = (text: string) => wording.now(text, lang, true) ?? text;
   return {
     ...view, feed, thinking: view.thinking || waiting, status: ui(view.status), ideas: view.ideas.map(ui), memories: view.memories.map(note), upcoming: view.upcoming.map(note),
-    locale: REGIONAL[lang].code, ui: { next: ui('What’s next?'), ask: ui('Ask Aarohi') },
+    locale: REGIONAL[lang].code,
   };
 }
 
