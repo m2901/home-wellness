@@ -10,6 +10,13 @@ Built for the Sarvam Year-End Hackathon, track "Call Family More".
 
 ![Madhav's phone in English and his friend Rohit's in Punjabi, side by side](docs/aarohi.png)
 
+## Watch the demo (1 min 45 s)
+
+[![Watch the demo video: Papa's Tamil reply, shown to Madhav in English](docs/demo-video.png)](docs/aarohi-demo.mp4)
+
+[Play the video](docs/aarohi-demo.mp4). It is the real app running with Sarvam. The people and the call are pretend, all the voices are
+Sarvam Bulbul, and Papa's voice note was played into the recorder instead of spoken into a microphone.
+
 ## Try it
 
 Needs Node 24 or newer (`brew install node@24`).
