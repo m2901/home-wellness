@@ -9,7 +9,7 @@ import { followUps } from '../butler/topics.ts';
 import { draftTrack } from '../butler/tracks.ts';
 import { LIMITS, type ChatMessage, type Think } from '../butler/agent.ts';
 import { hasSecret, simpleDraft } from '../butler/vault.ts';
-import { createWorld, type World } from '../butler/world.ts';
+import { createWorld, linkIn, type World } from '../butler/world.ts';
 import { LlmError } from '../src/llm/llm.ts';
 import { createSarvamLlm } from '../src/llm/sarvam.ts';
 
@@ -190,9 +190,13 @@ test('smart brain: health questions come from code, dates survive, failures fall
   const vague = { ...reply, facts: [{ english: 'Tiles will be laid tomorrow', hinglish: 'Kal tiles lagengi', due_date: '2026-12-26', due_what: 'tiles', to_do: false }] };
   const dated = await brain(async () => vague).analyse(input);
   assert.equal(dated.facts[0].en, 'Tiles: 26 December');
+  // The model left the date out. The rules find it, and "tomorrow" doesn't stay in the note.
+  const party = { ...reply, facts: [{ english: 'Party is tomorrow evening', hinglish: 'Party kal shaam hai', due_date: '', due_what: '', to_do: false }] };
+  const invited = await brain(async () => party).analyse({ ...input, turns: [{ question: 'x', answer: 'Thanks yaar! Be sure to come home for the party tomorrow evening' }] });
+  assert.deepEqual(invited.facts.map((f) => [f.en, f.due?.day]), [['Party: 26 December', '2026-12-26']]);
   const broken = brain(async () => { throw new LlmError('down', { retryable: true }); });
   assert.deepEqual(await broken.analyse(input), await simpleBrain.analyse(input));
-  assert.deepEqual([calls, failed], [3, 1]);
+  assert.deepEqual([calls, failed], [4, 1]);
 });
 
 test('tracks: a voice note becomes a dated reminder', () => {
@@ -518,7 +522,7 @@ test('demo 2: one anniversary, planned together, wished in person', async () => 
   const todo = card(w, 'madhav')!;
   assert.match(todo.text, /Still to do for your wife: .*restaurant/);
   assert.match(todo.link!.url, /restaurants/);
-  await w.chat('madhav', 'https://example.com/list');
+  await w.chat('madhav', 'example.com/list'); // As the page suggests: without https://
   assert.deepEqual(card(w, 'madhav')!.options!.map((o) => o.name), ['Punjab Grill', 'Cafe Lota', 'Big Chill'], 'paid ones are left out');
   await pick(w, 'madhav', 'share:priya');
   assert.equal(card(w, 'madhav'), undefined, 'waits for her choice');
@@ -811,4 +815,12 @@ test('someone on their own phone: pretend dates and calls are cleared, and a cal
   await assert.rejects(pick(w, 'madhav', 'call'), /phone number first/);
   await pick(w, 'madhav', 'call', { dialled: true }); // the card is still open
   assert.match(card(w, 'madhav')!.text, /Did you get to talk/);
+});
+
+test('links: found with or without https, and never in ordinary words', () => {
+  assert.equal(linkIn('zomato.com/ncr/dine-out'), 'zomato.com/ncr/dine-out');
+  assert.equal(linkIn('see www.zomato.co.in/delhi please'), 'www.zomato.co.in/delhi');
+  assert.equal(linkIn('https://a.in/b c'), 'https://a.in/b');
+  assert.equal(linkIn('zomato.com'), 'zomato.com');
+  for (const text of ['Report aa gayi.Kal milte hain', 'me@site.com/x', 'BP 120/80 hai', '26.12/27.12', 'Dr.Rao/Dr.Sen se mila', 'theek hoon']) assert.equal(linkIn(text), undefined, text);
 });

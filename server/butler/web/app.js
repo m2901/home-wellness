@@ -13,6 +13,16 @@ const day = (d, o = { day: 'numeric', month: 'long' }) => new Date(`${d}T00:00:0
 /** The wording of every button and heading, by language. English is the key. Checked by test/words.test.ts. */
 const WORDS = await fetch('/words.json').then((r) => r.json()).catch(() => ({}));
 const LOCALE = (lang) => ({ en: 'en-GB', hi: 'en-GB', od: 'or-IN' }[lang] ?? `${lang}-IN`);
+/** Chrome has no Punjabi or Odia dates of its own. */
+const DATES = {
+  pa: { long: 'ਜਨਵਰੀ ਫ਼ਰਵਰੀ ਮਾਰਚ ਅਪ੍ਰੈਲ ਮਈ ਜੂਨ ਜੁਲਾਈ ਅਗਸਤ ਸਤੰਬਰ ਅਕਤੂਬਰ ਨਵੰਬਰ ਦਸੰਬਰ', short: 'ਜਨ ਫ਼ਰ ਮਾਰਚ ਅਪ੍ਰੈ ਮਈ ਜੂਨ ਜੁਲਾ ਅਗ ਸਤੰ ਅਕਤੂ ਨਵੰ ਦਸੰ', weekday: 'ਐਤਵਾਰ ਸੋਮਵਾਰ ਮੰਗਲਵਾਰ ਬੁੱਧਵਾਰ ਵੀਰਵਾਰ ਸ਼ੁੱਕਰਵਾਰ ਸ਼ਨੀਵਾਰ' },
+  od: { long: 'ଜାନୁଆରୀ ଫେବୃଆରୀ ମାର୍ଚ୍ଚ ଅପ୍ରେଲ ମଇ ଜୁନ ଜୁଲାଇ ଅଗଷ୍ଟ ସେପ୍ଟେମ୍ବର ଅକ୍ଟୋବର ନଭେମ୍ବର ଡିସେମ୍ବର', short: 'ଜାନୁ ଫେବୃ ମାର୍ଚ୍ଚ ଅପ୍ରେ ମଇ ଜୁନ ଜୁଲା ଅଗ ସେପ୍ଟେ ଅକ୍ଟୋ ନଭେ ଡିସେ', weekday: 'ରବିବାର ସୋମବାର ମଙ୍ଗଳବାର ବୁଧବାର ଗୁରୁବାର ଶୁକ୍ରବାର ଶନିବାର' },
+};
+function ownDay(names, d, o) {
+  const at = new Date(`${d}T00:00:00Z`);
+  const date = [o.day && at.getUTCDate(), o.month && names[o.month === 'short' ? 'short' : 'long'].split(' ')[at.getUTCMonth()], o.year && at.getUTCFullYear()].filter(Boolean).join(' ');
+  return [o.weekday && names.weekday.split(' ')[at.getUTCDay()], date].filter(Boolean).join(', ');
+}
 const Lang = createContext('en');
 const known = new Map();
 function wordsFor(lang) {
@@ -33,7 +43,7 @@ function makeWords(lang) {
     }
     return text;
   };
-  w.day = (d, o = { day: 'numeric', month: 'long' }) => new Date(`${d}T00:00:00Z`).toLocaleDateString(`${LOCALE(lang)}-u-nu-latn`, { ...o, timeZone: 'UTC' });
+  w.day = (d, o = { day: 'numeric', month: 'long' }) => (DATES[lang] ? ownDay(DATES[lang], d, o) : new Date(`${d}T00:00:00Z`).toLocaleDateString(`${LOCALE(lang)}-u-nu-latn`, { ...o, timeZone: 'UTC' }));
   return w;
 }
 const useWords = () => wordsFor(useContext(Lang));
@@ -294,7 +304,7 @@ function Chat({ v, use, types, ask, talk, playing, listening }) {
   useEffect(() => { box.current.scrollTop = box.current.scrollHeight; }, [v.feed.length, v.thinking]);
   let last = null;
   return html`<div class="body" ref=${box} aria-live="polite">
-      ${!v.feed.length && html`<div class="msg">${w(v.homes.length ? 'Add your family in the Family tab. I’ll start once someone joins.' : 'Create a home in the Family tab, and I’ll get to work.')}</div>`}
+      ${!v.feed.length && !v.thinking && html`<div class="msg">${w(v.homes.length ? 'Add your family in the Family tab. I’ll start once someone joins.' : 'Create a home in the Family tab, and I’ll get to work.')}</div>`}
       ${v.feed.map((item) => { const fresh = item.day !== last; last = item.day; return html`${fresh && html`<div class="day" key=${item.day}>${day(item.day)}</div>`}
         <${Message} key=${item.id} item=${item} v=${v} use=${use} ask=${ask} attach=${() => { setTalking(false); setAdding(true); }} talk=${talk} listening=${listening} talking=${playing === item.id}/>`; })}
       ${v.thinking && html`<div class="msg">${w('Thinking…')}</div>`}
@@ -622,7 +632,7 @@ const STORY = {
 3: [
   ['login', 'Madhav logs in'], ['invite', 'Adds his friend Rohit', 'In the Family tab. Or press Skip setup.'], ['accept', 'Rohit accepts', 'On the right phone.'],
   ['event', 'Aarohi remembers Rohit’s birthday is today', 'If you set it up yourself, Rohit adds the date.'], ['wished', 'Madhav sends a wish', 'In his own voice, or let Aarohi do it.'],
-  ['reply', 'Rohit answers in Punjabi', 'Press the microphone on his phone, then “Use a sample answer”.'], ['invited', 'Aarohi spots a party invitation'], ['rsvp', 'Madhav answers it'],
+  ['reply', 'Rohit answers in Punjabi', 'Press the microphone on his phone, then the sample answer button.'], ['invited', 'Aarohi spots a party invitation'], ['rsvp', 'Madhav answers it'],
   ['nextDay', 'Next day', 'Press the button at the top.'], ['reminder', 'Aarohi reminds him about the party'],
 ],
 };

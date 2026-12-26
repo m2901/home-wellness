@@ -175,6 +175,7 @@ const asTask = (s: string) => {
   const task = s.replace(/^(?:we |you |i )?(?:still )?(?:needs?|has|have|must|will have) (?:to )?/i, '');
   return task && task[0].toUpperCase() + task.slice(1);
 };
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const RELATIVE = words('tomorrow|today|yesterday|kal|parso|aaj');
 
 // The first field makes the model work out its reading before it commits to anything:
@@ -276,7 +277,7 @@ Example, on 2026-03-02, last_answer "Bazaar gaya tha, kal gas cylinder aayega": 
           const due = isDay(f.due_date) && f.due_date > input.today && f.due_what ? { day: f.due_date, what: f.due_what.slice(0, 60) } : null;
           const same = due && simple.facts.find((s) => s.due?.day === due.day)?.due?.question;
           // A note saying "tomorrow" is wrong a day later, so a dated one is worded here.
-          const dated = due && RELATIVE.test(`${f.english} ${f.hinglish}`) ? `${due.what[0].toUpperCase()}${due.what.slice(1)}: ${showDay(due.day)}` : null;
+          const dated = due && RELATIVE.test(`${f.english} ${f.hinglish}`) ? `${cap(due.what)}: ${showDay(due.day)}` : null;
           const absolute = (s: string) => s.replace(words('today'), `on ${showDay(input.today)}`).replace(words('aaj'), `${showDay(input.today)} ko`);
           return { en: dated ?? absolute(f.english), hi: dated ?? absolute(f.hinglish || f.english), topic: topicOf(f.english, input.topic), due: due && { ...due, ...(same ? { question: same } : {}) }, todo: f.to_do && !due && ACTION.test(f.english) };
         });
@@ -288,7 +289,10 @@ Example, on 2026-03-02, last_answer "Bazaar gaya tha, kal gas cylinder aayega": 
         for (const f of simple.facts) {
           if (!f.due || facts.some((g) => g.due?.day === f.due!.day)) continue;
           const same = facts.find((g) => !g.due && (g.en.includes(showDay(f.due!.day)) || words(f.due!.what.split(' ').at(-1)!.replace(/[^\p{L}\p{M}]/gu, '') || '-').test(g.en)));
-          if (same) same.due = f.due;
+          if (same) {
+            same.due = f.due;
+            if (RELATIVE.test(`${same.en} ${same.hi}`)) same.en = same.hi = `${cap(f.due.what)}: ${showDay(f.due.day)}`;
+          }
           else facts.push(f);
         }
 
