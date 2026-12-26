@@ -1,3 +1,4 @@
+import { wishesIn } from '../butler/places.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { factsFrom, grounded, simpleBrain, sarvamBrain } from '../butler/brain.ts';
@@ -823,4 +824,32 @@ test('links: found with or without https, and never in ordinary words', () => {
   assert.equal(linkIn('https://a.in/b c'), 'https://a.in/b');
   assert.equal(linkIn('zomato.com'), 'zomato.com');
   for (const text of ['Report aa gayi.Kal milte hain', 'me@site.com/x', 'BP 120/80 hai', '26.12/27.12', 'Dr.Rao/Dr.Sen se mila', 'theek hoon']) assert.equal(linkIn(text), undefined, text);
+});
+
+const LISTING = ['Restaurants in Delhi NCR', 'Pet friendly', ...[['Sushi Den', '4.6', 'Japanese, Sushi'], ['Pizza Yard', '4.2', 'Pizza, Italian'], ['Flat 10% OFF', 'Punjab Grill', '4.4', 'North Indian, Mughlai'], ['Wok Way', '4.1', 'Chinese'], ['Dhaba 1986', '4.0', 'North Indian, Kebab'], ['Last Cafe', '4.3', 'Bakery']].flat(), 'Explore options near me', 'North Indian near me Pizza near me'].map((l) => `<p>${l}</p>`).join('');
+
+test('restaurants: what she asked for comes first, offers are not names, and gaps are admitted', async () => {
+  const d = await simpleBrain.digest({ page: pageText(LISTING), want: 'Find a good restaurant', wishes: ['North Indian', 'quiet'] });
+  assert.deepEqual(d.options, [{ name: 'Punjab Grill', detail: '4.4, North Indian' }, { name: 'Dhaba 1986', detail: '4.0, North Indian' }, { name: 'Sushi Den', detail: '4.6' }]);
+  assert.deepEqual([d.met, d.unmet], [['North Indian'], ['quiet']]);
+  const joined = grounded({ options: [{ name: 'Flat 10% OFF Punjab Grill', detail: '4.4' }], points: [] }, pageText(LISTING).text);
+  assert.equal(joined.options[0].name, 'Punjab Grill');
+});
+
+test('restaurants: only real wishes count', () => {
+  assert.deepEqual(wishesIn('North Indian, thoda shaant jagah'), ['North Indian', 'quiet']);
+  assert.deepEqual(wishesIn('Chinese nahi, Italian chalega'), ['Italian']);
+  assert.deepEqual(wishesIn('She is allergic to seafood. Anything else is fine'), []);
+  assert.deepEqual(wishesIn('Bahar dinner karte hain'), []);
+});
+
+test('demo 2: her wishes order the list Madhav is shown', async () => {
+  const w = createWorld({ today: TODAY, brain: () => simpleBrain, family: ['priya'], anniversary: '2020-12-26', read: async () => pageText(LISTING) });
+  w.fillIn();
+  await pick(w, 'madhav', 'butler');
+  await w.chat('priya', card(w, 'priya')!.sample!);
+  await w.chat('priya', 'North Indian, thoda shaant jagah');
+  await w.chat('madhav', 'example.com/list');
+  assert.equal(card(w, 'madhav')!.options![0].name, 'Punjab Grill');
+  assert.match(card(w, 'madhav')!.text, /I put North Indian first, as your wife asked\. The page doesn’t say anything about quiet/);
 });

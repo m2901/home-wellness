@@ -13,6 +13,21 @@ export const PLACES = {
     next: (name: string) => ({ en: `Book a table at ${name}`, hi: `${name} mein table book karna` }),
   },
 } as const;
+/** What people ask for in a restaurant, and how a page or a person may put it. */
+const WISHES: Record<string, RegExp> = {
+  'North Indian': words('north indian'), 'South Indian': words('south indian|dosa|idli'), Punjabi: words('punjabi'), Mughlai: words('mughlai'), Biryani: words('biryani|biriyani'),
+  Chinese: words('chinese'), Italian: words('italian|pasta'), Pizza: words('pizza'), Japanese: words('japanese|sushi'), Thai: words('thai'), Mexican: words('mexican'), Continental: words('continental'), Seafood: words('seafood'),
+  'pure veg': words('(?:pure|only|shudh) veg(?:etarian)?|vegetarian'), 'outdoor seating': words('outdoor seating|open air|outdoors?'), rooftop: words('roof ?top'), 'live music': words('live music'),
+  quiet: words('quiet|peaceful|calm|shaant|shant|शांत'),
+};
+const NOT = words('not|no|never|without|avoid|except|dislikes?|hates?|allerg\\p{L}*|nahi|nahin|mat|(?:don|doesn|isn|can|won)[’\']?t|नहीं|मत');
+/** What someone asked for. A clause that says "no" is left out, so "Chinese nahi" never counts as a wish for it. */
+export const wishesIn = (text: string): string[] => {
+  const clauses = text.split(/[.,;!?।\n]+|\b(?:but|par|lekin|magar)\b/i);
+  const said = (re: RegExp, no: boolean) => clauses.some((c) => re.test(c) && NOT.test(c) === no);
+  return Object.keys(WISHES).filter((k) => said(WISHES[k], false) && !said(WISHES[k], true));
+};
+export const offers = (listing: string, wish: string) => WISHES[wish].test(listing);
 export type Place = keyof typeof PLACES;
 export const placeIn = (text: string): Place | null => (Object.keys(PLACES) as Place[]).find((k) => PLACES[k].re.test(text)) ?? null;
 /** The place itself, once one is chosen: "Contact Apollo Hospital". Null while still searching. */

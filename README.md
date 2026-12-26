@@ -65,8 +65,9 @@ Pick a story at the top:
 
 Madhav can add a link or a file, such as a screenshot of nearby hospitals. Aarohi
 finds the first three on it, asks Madhav, and only then sends them to Papa or Priya, who picks one. Paid listings are skipped,
-or marked if there is nothing else. The order is the page's own, not
-a judgement of quality. Some sites (Google Maps lists, Practo, Justdial) can't be read from a link: add a screenshot. Files go
+or marked if there is nothing else. If Priya asked for North Indian food, places that list it come first, and Aarohi says so when the
+page doesn't mention something, such as whether it is quiet. That matching is done in code, from the page's own words. Otherwise the order is
+the page's own, not a judgement of quality. Some sites (Google Maps lists, Practo, Justdial) can't be read from a link: add a screenshot. Files go
 to Sarvam, which can keep them for up to 8 days, so don't add real medical papers.
 
 ### Are we really calling more?
