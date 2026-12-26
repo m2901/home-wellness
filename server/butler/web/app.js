@@ -1,17 +1,45 @@
 import { html, render, useEffect, useRef, useState } from '/lib/preact.js';
 
+/** Someone in the family on their own phone, who came in through a private link. */
+const GUEST = location.pathname.startsWith('/guest');
+const API = GUEST ? '/guest/api' : '/api';
 const post = async (action, body = {}) => {
-  const res = await fetch(`/api/do/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const res = await fetch(`${API}/do/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const reply = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(reply.error ?? 'Something went wrong. Please try again.');
 };
 const day = (d, o = { day: 'numeric', month: 'long' }) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { ...o, timeZone: 'UTC' });
 
+// Phone numbers stay in this browser. They are never sent to the server or to Sarvam.
+const numbers = {
+  key: (me, to) => `aarohi-number:${GUEST ? 'guest:' : ''}${me}>${to}`,
+  get(me, to) { try { return localStorage.getItem(this.key(me, to)) ?? ''; } catch { return ''; } },
+  /** False if it isn't a phone number. Empty removes it. */
+  set(me, to, typed) {
+    const n = typed.trim().replace(/[\s().-]/g, '');
+    if (n && !/^\+?\d{8,15}$/.test(n)) return false;
+    try { if (n) localStorage.setItem(this.key(me, to), n); else localStorage.removeItem(this.key(me, to)); } catch { return false; }
+    return true;
+  },
+  clear() { try { for (const k of Object.keys(localStorage)) if (k.startsWith('aarohi-number:') && !k.startsWith('aarohi-number:guest:')) localStorage.removeItem(k); } catch {} },
+};
+function NumberForm({ me, to, name, saved, cancel, action = 'Save' }) {
+  const [n, setN] = useState(numbers.get(me, to));
+  const root = useRef(null);
+  useEffect(() => { root.current.scrollIntoView({ block: 'nearest' }); }, []);
+  const [error, setError] = useState('');
+  return html`<form class="compose" ref=${root} onSubmit=${(e) => { e.preventDefault(); if ((action !== 'Save' && !n.trim()) || !numbers.set(me, to, n)) setError('Check the number. For example: +91 98765 43210'); else saved(numbers.get(me, to)); }}>
+    <label>${name}’s phone number<input type="tel" autocomplete="off" placeholder="+91 98765 43210" value=${n} onInput=${(e) => setN(e.target.value)}/></label>
+    <small>Saved only in this browser. Aarohi never sees it, and never dials it. You press Call.</small>
+    ${error && html`<p class="error" role="alert">${error}</p>`}
+    <div class="row"><button class="main grow">${action}</button><button type="button" class="plain" onClick=${cancel}>Cancel</button></div></form>`;
+}
+
 // Voice. Free by default: the browser reads butler notes aloud.
 let current = null;
 function stop() {
   current?.audio?.pause();
-  speechSynthesis.cancel();
+  window.speechSynthesis?.cancel();
   current?.done();
   current = null;
 }
@@ -22,16 +50,17 @@ function play(item, who, use, done) {
   const end = () => { if (current === me) { current = null; done(); } };
   const read = () => {
     if (current !== me) return;
+    if (!window.speechSynthesis) return end();
     const u = new SpeechSynthesisUtterance(item.speech ?? item.text);
     const hindi = /[\u0900-\u097F]/.test(u.text) || item.speech;
     u.lang = item.locale ?? (hindi ? 'hi-IN' : 'en-IN');
-    const voice = speechSynthesis.getVoices().find((v) => v.lang.replace('_', '-') === u.lang);
+    const voice = (window.speechSynthesis?.getVoices() ?? []).find((v) => v.lang.replace('_', '-') === u.lang);
     if (voice) u.voice = voice;
     u.onend = u.onerror = end;
-    speechSynthesis.speak(u);
+    window.speechSynthesis?.speak(u);
   };
   if (!canPlay(item, use)) return read();
-  me.audio = new Audio(item.audio ? `/api/audio/${item.audio}?as=${who}` : `/api/speak/${item.id}?as=${who}`);
+  me.audio = new Audio(item.audio ? `${API}/audio/${item.audio}?as=${who}` : `${API}/speak/${item.id}?as=${who}`);
   me.audio.onended = end;
   me.audio.onerror = read;
   me.audio.play().catch(() => {});
@@ -44,8 +73,8 @@ const Mic = () => html`<svg viewBox="0 0 20 26" fill="none" stroke="currentColor
 
 /** Aarohi, cut out of the team's own picture. Blinking and talking are small layers on top. Moods: listen, think, talk, happy, concern. */
 const Aarohi = ({ mood = '' }) => html`<div class=${`aarohi ${mood}`} aria-hidden="true"><div>
-  ${['calm', 'happy', 'concern'].map((face) => html`<img key=${face} src=${`aarohi/${face}.webp`} alt="" class=${face === (['happy', 'concern'].includes(mood) ? mood : 'calm') ? 'on' : ''}/>`)}
-  <img class="blink" src="aarohi/blink.webp" alt=""/>${mood === 'talk' && html`<img class="mouth" src="aarohi/talk.webp" alt=""/>`}
+  ${['calm', 'happy', 'concern'].map((face) => html`<img key=${face} src=${`/aarohi/${face}.webp`} alt="" class=${face === (['happy', 'concern'].includes(mood) ? mood : 'calm') ? 'on' : ''}/>`)}
+  <img class="blink" src="/aarohi/blink.webp" alt=""/>${mood === 'talk' && html`<img class="mouth" src="/aarohi/talk.webp" alt=""/>`}
 </div></div>`;
 
 /** Adds a link or a file. Aarohi reads it, and asks before sending it to anyone. */
@@ -61,7 +90,7 @@ function Attach({ v, use, types, close }) {
     try {
       let id;
       if (file) {
-        const res = await fetch(`/api/file?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
+        const res = await fetch(`${API}/file?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
         const reply = await res.json();
         if (!res.ok) throw new Error(reply.error);
         id = reply.id;
@@ -105,9 +134,13 @@ function Composer({ voice, sample, use, submit, cancel, listening, action = 'Sen
     const context = new AudioContext();
     const meter = context.createAnalyser();
     context.createMediaStreamSource(stream).connect(meter);
+    context.resume().catch(() => {});
     const samples = new Float32Array(meter.fftSize);
+    let measured = 0;
     let loud = 0;
     const timer = setInterval(() => {
+      if (context.state !== 'running') return;
+      measured++;
       meter.getFloatTimeDomainData(samples);
       if (Math.sqrt(samples.reduce((n, x) => n + x * x, 0) / samples.length) > 0.01) loud++;
     }, 100);
@@ -129,16 +162,17 @@ function Composer({ voice, sample, use, submit, cancel, listening, action = 'Sen
     recorder.onstop = async () => {
       close();
       if (left) return;
-      if (loud < 3) { setState('idle'); return setError('I couldn’t hear anything. Try again closer to the microphone, or type.'); }
+      // Some phones never start the meter. Then the recording itself decides.
+      if (loud < 3 && measured > 3) { setState('idle'); return setError('I couldn’t hear anything. Try again closer to the microphone, or type.'); }
       try {
         setState('busy');
         const blob = new Blob(chunks, { type: recorder.mimeType });
-        const res = await fetch('/api/audio', { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
+        const res = await fetch(`${API}/audio`, { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
         const { id, error } = await res.json();
         if (!res.ok) throw new Error(error);
         setTake({ id, url: URL.createObjectURL(blob) });
         if (use.voice) {
-          const heard = await (await fetch(`/api/transcribe/${id}?as=${use.as}`, { method: 'POST' })).json();
+          const heard = await (await fetch(`${API}/transcribe/${id}?as=${use.as}`, { method: 'POST' })).json();
           if (heard.error) setError(heard.error); else setText(heard.text);
         }
       } catch (e) { setError(e.message); }
@@ -183,6 +217,14 @@ function Message({ item, v, use, ask, attach, talk, talking, listening }) {
   const [writing, setWriting] = useState(null);
   const open = item.choices && !item.picked;
   const act = (choice, extra) => post('act', { as: v.me.id, item: item.id, choice, ...extra });
+  const [numbering, setNumbering] = useState(false);
+  const them = v.goals.find((g) => g.to === item.callTo)?.name ?? 'Their';
+  // Only this press opens the phone's dialler. Without a number, a pretend call rings in the demo.
+  const dial = (number) => { location.href = `tel:${number}`; ask(act('call', { dialled: true })); };
+  const call = () => {
+    const number = numbers.get(v.me.id, item.callTo);
+    if (number) dial(number); else if (GUEST || use.away.includes(item.callTo)) setNumbering(true); else ask(act('call'));
+  };
   const side = item.from === 'me' ? 'me' : item.from === 'butler' ? '' : 'other';
   const label = item.choices?.find((c) => c.id === item.picked)?.label;
   return html`<div class=${`msg ${side} ${item.kind} ${item.urgent ? 'urgent' : ''} ${open ? 'open' : ''}`}>
@@ -200,10 +242,11 @@ function Message({ item, v, use, ask, attach, talk, talking, listening }) {
     ${item.sources && html`<details><summary>Where I got this</summary>${item.sources.map((s) => html`<p>${s.text}<br/><small>${s.source}${s.day ? `, ${day(s.day)}` : ''}</small></p>`)}</details>`}
     ${open && item.kind === 'details' && html`<${DetailsForm} member=${v.me} cancel="Skip" submit=${(f) => act('save', f)} skip=${() => ask(act('later'))}/>`}
     ${item.link && html`<p><a class="link" href=${item.link.url} target="_blank" rel="noreferrer">${item.link.label}</a></p>`}
-    ${item.file && html`<p><a class="link" href=${`/api/file/${item.file.id}?as=${v.me.id}`}>${item.file.name}</a></p>`}
-    ${open && item.kind !== 'details' && (writing
+    ${item.file && html`<p><a class="link" href=${`${API}/file/${item.file.id}?as=${v.me.id}`}>${item.file.name}</a></p>`}
+    ${open && numbering && html`<${NumberForm} me=${v.me.id} to=${item.callTo} name=${them} action="Call" saved=${dial} cancel=${() => setNumbering(false)}/>`}
+    ${open && !numbering && item.kind !== 'details' && (writing
       ? html`<${Composer} voice=${!['message', 'edit'].includes(writing)} start=${writing === 'edit' ? item.draft : ''} key=${writing} sample=${item.sample} listening=${listening} use=${use} submit=${(x) => act(writing, x)} cancel=${() => setWriting(null)}/>`
-      : html`<div class="choices">${item.choices.map((c) => html`<button class=${c.id === 'later' && item.choices.length > 1 ? 'quiet' : ''} onClick=${() => (c.id === 'attach' ? attach() : ['voice', 'message', 'note', 'edit'].includes(c.id) ? setWriting(c.id) : ask(act(c.id)))}>${c.label}</button>`)}</div>`)}
+      : html`<div class="choices">${item.choices.map((c) => html`<button class=${c.id === 'later' && item.choices.length > 1 ? 'quiet' : ''} onClick=${() => (c.id === 'attach' ? attach() : c.id === 'call' && item.callTo ? call() : ['voice', 'message', 'note', 'edit'].includes(c.id) ? setWriting(c.id) : ask(act(c.id)))}>${c.label}</button>`)}</div>`)}
     ${label && !['voice', 'message', 'note', 'save'].includes(item.picked) && html`<span class="picked">${label}</span>`}
   </div>`;
 }
@@ -245,15 +288,21 @@ function AddPerson({ v, home, relations, done, ask }) {
 }
 
 const OFTEN = { 0: 'No goal', 1: 'Once a week', 2: '2 times a week', 3: '3 times a week', 7: 'Every day' };
+function CallNumber({ v, g }) {
+  const [open, setOpen] = useState(false);
+  if (open) return html`<${NumberForm} me=${v.me.id} to=${g.to} name=${g.name} saved=${() => setOpen(false)} cancel=${() => setOpen(false)}/>`;
+  const n = numbers.get(v.me.id, g.to);
+  return html`<button class="plain number" onClick=${() => setOpen(true)}>${n ? `Real calls go to ${n}. Change` : `Add ${g.name}’s number for real calls`}</button>`;
+}
 /** The point of the app: are they really calling more? */
 function Goals({ v, ask, go }) {
   const when = (g) => (g.ago === null ? 'No calls yet' : g.ago === 0 ? 'Last call: today' : g.ago === 1 ? 'Last call: yesterday' : `Last call: ${g.ago} days ago`);
-  return html`<section class="card goals"><h2>Call family more</h2><small>Aarohi suggests a call when you fall behind. She never calls by herself. Calls in this demo are pretend.</small>
+  return html`<section class="card goals"><h2>Call family more</h2><small>Aarohi suggests a call when you fall behind. She never calls by herself.${GUEST ? '' : ' Without a phone number, calls are pretend.'}</small>
     ${v.goals.map((g) => html`<div class="goal" key=${g.to}><div><b>${g.name}</b><br/><small>${when(g)}</small></div>
       <select aria-label=${`How often to call ${g.name}`} value=${g.target} onChange=${(e) => ask(post('goal', { as: v.me.id, to: g.to, target: Number(e.target.value) }))}>${Object.entries(OFTEN).map(([n, label]) => html`<option value=${n}>${label}</option>`)}</select>
       ${!!g.target && html`<div class="bar" role="progressbar" aria-label=${`Calls with ${g.name}`} aria-valuemin="0" aria-valuemax=${g.target} aria-valuenow=${Math.min(g.done, g.target)}><i style=${`width:${Math.min(1, g.done / g.target) * 100}%`}></i></div>
         <small>${g.done >= g.target ? 'Goal reached: ' : ''}${g.done} of ${g.target} in the last 7 days</small>`}
-      <button class=${g.target && g.done < g.target ? 'main' : ''} onClick=${() => ask(post('contact', { as: v.me.id, to: g.to })).then((ok) => ok && go('Aarohi'))}>Reach ${g.name}</button></div>`)}</section>`;
+      <button class=${g.target && g.done < g.target ? 'main' : ''} onClick=${() => ask(post('contact', { as: v.me.id, to: g.to })).then((ok) => ok && go('Aarohi'))}>Reach ${g.name}</button><${CallNumber} v=${v} g=${g}/></div>`)}</section>`;
 }
 
 /** What she did, and what she may do. Behind her picture. */
@@ -268,7 +317,7 @@ function Activity({ v, back }) {
       <dt>Never</dt><dd>Place a call, book or pay, or show your Vault to someone you haven’t chosen</dd></dl></div>`;
 }
 
-function Family({ v, relations, ask, go }) {
+function Family({ v, relations, away, inviteOut, ask, go }) {
   const [name, setName] = useState('');
   const [adding, setAdding] = useState(null);
   const [editing, setEditing] = useState(null);
@@ -278,11 +327,12 @@ function Family({ v, relations, ask, go }) {
     ${v.homes.map((h) => html`<h2 key=${h.id}>${h.name}</h2>
       ${h.members.map((m) => html`<div class="card" key=${m.id}><div class="person"><span class="face">${m.name[0]}</span>
         <div><b>${m.id === v.me.id ? 'You' : m.name}</b><br/><small>${m.status === 'accepted' ? [m.relation, m.birthday ? `birthday ${day(m.birthday)}` : m.id !== v.me.id && 'birthday not added yet', m.anniversary && `anniversary ${day(m.anniversary)}`].filter(Boolean).join(', ') : `${m.relation}, ${m.status === 'invited' ? 'waiting for an answer' : 'said no'}`}</small></div>
-        ${''}</div>
+        </div>
+        ${!GUEST && m.id !== v.me.id && m.status !== 'declined' && (away.includes(m.id) ? html`<small>On their own phone now</small>` : html`<button onClick=${() => inviteOut(m.id)}>Invite ${m.name.split(' ')[0]} on their own phone</button>`)}
         ${m.id === v.me.id && (editing === m.id ? html`<${DetailsForm} member=${m} submit=${(f) => post('details', { as: v.me.id, ...f }).then(() => setEditing(null))} skip=${() => setEditing(null)}/>` : html`<button class="plain" onClick=${() => setEditing(m.id)}>Edit my dates</button>`)}
       </div>`)}
-      ${adding === h.id ? html`<${AddPerson} v=${v} home=${h} relations=${relations} ask=${ask} done=${() => setAdding(null)}/>` : html`<button class="main" onClick=${() => setAdding(h.id)}>Add someone</button>`}`)}
-    ${!v.homes.length || another ? html`<form class="card" onSubmit=${(e) => { e.preventDefault(); ask(post('createHome', { as: v.me.id, name })).then((ok) => { if (ok) { setName(''); setAnother(false); } }); }}>
+      ${GUEST ? '' : adding === h.id ? html`<${AddPerson} v=${v} home=${h} relations=${relations} ask=${ask} done=${() => setAdding(null)}/>` : html`<button class="main" onClick=${() => setAdding(h.id)}>Add someone</button>`}`)}
+    ${GUEST ? '' : !v.homes.length || another ? html`<form class="card" onSubmit=${(e) => { e.preventDefault(); ask(post('createHome', { as: v.me.id, name })).then((ok) => { if (ok) { setName(''); setAnother(false); } }); }}>
       <h2>Create a home</h2><label>Name<input value=${name} placeholder="Sharmas" onInput=${(e) => setName(e.target.value)}/></label><button class="main">Create home</button></form>`
       : html`<button class="plain" onClick=${() => setAnother(true)}>Create another home</button>`}
   </div>`;
@@ -307,7 +357,7 @@ function Tracks({ v, ask, use, repeats, listening }) {
   useEffect(() => { if (top.current) top.current.scrollTop = 0; }, [mode]);
   async function read({ text }) {
     if (!text) throw new Error('I couldn’t make out any words. Type them instead.');
-    const res = await fetch('/api/draft-track', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ as: v.me.id, text }) });
+    const res = await fetch(`${API}/draft-track`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ as: v.me.id, text }) });
     const draft = await res.json();
     if (!res.ok) throw new Error(draft.error);
     setF({ ...blank, ...draft }); setMode('form');
@@ -345,7 +395,7 @@ function Entries({ entries, groups, labels, who, edit, remove }) {
   return Object.entries(groups).map(([group, title]) => [title, entries.filter((e) => e.group === group)]).filter(([, list]) => list.length).map(([title, list]) => html`<div class="card" key=${title}><h3>${title}</h3>
     ${list.map((e) => html`<div class="entry" key=${e.id}>${e.name && html`<b>${e.name}${e.institution ? `, ${e.institution}` : ''}</b>`}
       ${e.kind === 'instruction' ? html`<p>“${e.note}”</p>` : html`<dl>${['reference', 'nominee', 'where', 'contact', 'note'].filter((f) => e[f]).map((f) => html`<dt>${labels[f]}</dt><dd>${e[f]}</dd>`)}</dl>`}
-      ${e.file ? html`<a class="link" href=${`/api/file/${e.file.id}?as=${who}`}>${e.file.name}</a>` : e.hasFile && html`<small>There is a document. Ask for access to open it.</small>`}
+      ${e.file ? html`<a class="link" href=${`${API}/file/${e.file.id}?as=${who}`}>${e.file.name}</a>` : e.hasFile && html`<small>There is a document. Ask for access to open it.</small>`}
       ${!!e.missing?.length && html`<p class="missing">Missing: ${e.missing.map((f) => labels[f].toLowerCase()).join(', ')}</p>`}
       ${edit && html`<div class="row"><button class="plain" aria-label=${`Edit ${e.name || e.note}`} onClick=${() => edit(e)}>${e.missing?.length ? 'Fill in' : 'Edit'}</button><button class="plain" aria-label=${`Remove ${e.name || e.note}`} onClick=${() => confirm(`Remove “${e.name || e.note}” from your Vault?`) && remove(e)}>Remove</button></div>`}
     </div>`)}</div>`);
@@ -399,7 +449,7 @@ function Vault({ v, ask, state, listening }) {
   const go = (m) => { setError(''); setMode(m); };
   useEffect(() => { if (top.current) top.current.scrollTop = 0; }, [mode]);
   const draft = async (body) => {
-    const res = await fetch('/api/vault-draft', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...as, ...body }) });
+    const res = await fetch(`${API}/vault-draft`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...as, ...body }) });
     const reply = await res.json();
     if (!res.ok) throw new Error(reply.error);
     return reply;
@@ -409,7 +459,7 @@ function Vault({ v, ask, state, listening }) {
     setBusy(true); setError('');
     let id;
     try {
-      const res = await fetch(`/api/file?as=${v.me.id}&name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
+      const res = await fetch(`${API}/file?as=${v.me.id}&name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
       const reply = await res.json();
       if (!res.ok) throw new Error(reply.error);
       id = reply.id;
@@ -468,8 +518,8 @@ function Login({ ask }) {
     <button class="main">${sent ? 'Log in' : 'Send code'}</button></form>`;
 }
 
-function Phone({ v, two, state: all, ask }) {
-  const state = { ...all, use: { ...all.use, as: v.me.id, locale: v.locale } };
+function Phone({ v, two, state: all, ask, inviteOut }) {
+  const state = { ...all, use: { ...all.use, as: v.me.id, locale: v.locale, away: all.away } };
   const [tab, setTab] = useState('Aarohi');
   const [listening, setListening] = useState(false);
   const [playing, setPlaying] = useState(null);
@@ -492,7 +542,7 @@ function Phone({ v, two, state: all, ask }) {
         <div class="row"><button class="main grow" onClick=${() => ask(post('respond', { ...as, home: i.id, accept: true }))}>Accept</button><button onClick=${() => ask(post('respond', { ...as, home: i.id, accept: false }))}>No thanks</button></div></div></div>`)}
       ${tab === 'Aarohi' && html`<${Chat} v=${v} types=${state.fileTypes} use=${state.use} ask=${ask} talk=${talk} playing=${playing} listening=${setListening}/>`}
       ${tab === 'Activity' && html`<${Activity} v=${v} back=${() => setTab('Aarohi')}/>`}
-      ${tab === 'Family' && html`<${Family} v=${v} relations=${state.relations} ask=${ask} go=${setTab}/>`}
+      ${tab === 'Family' && html`<${Family} v=${v} relations=${state.relations} away=${state.away} inviteOut=${inviteOut} ask=${ask} go=${setTab}/>`}
       ${tab === 'Notes' && html`<${Notes} v=${v} ask=${ask}/>`}
       ${tab === 'Tracks' && html`<${Tracks} v=${v} ask=${ask} use=${state.use} repeats=${state.repeats} listening=${setListening}/>`}
       ${tab === 'Vault' && html`<${Vault} v=${v} ask=${ask} state=${state} listening=${setListening}/>`}
@@ -532,6 +582,9 @@ const VAULT_STORY = [
 const GOAL_STORY = [
   ['goalSet', 'Choose how often to call', 'In the Family tab. Then press Reach, and Call.'], ['called', 'Call, and answer on the other phone'], ['goalNudge', 'Aarohi suggests a call when you fall behind'],
 ];
+const GUEST_STORY = [
+  ['guestLink', 'Make a private link for them', 'Press “Invite” above the right phone, then send the link.'], ['guestJoined', 'They open it on their own phone and join'],
+];
 const AGENT_STORY = [
   ['agent', 'Tell her what to plan', 'Type “Papa ke operation ki tayyari karni hai”, or “Priya ke liye dinner plan karo”.'], ['approved', 'Say yes to a step', 'Nothing is sent or saved without it.'], ['agentDone', 'She finishes and says what is left'],
 ];
@@ -553,7 +606,99 @@ function More({ title, steps, done }) {
   return html`<details><summary>${title}</summary>${now?.[2] && html`<p class="hint">${now[2]}</p>`}<${Lines} steps=${steps} done=${done} now=${now?.[0]}/></details>`;
 }
 
+/** Makes a private link for someone's own phone. Sending it is up to the person. */
+function InviteOut({ state, to, close }) {
+  const them = state.people.find((p) => p.id === to);
+  const [f, setF] = useState({ mine: state.views.madhav.me.name.split(' ')[0], theirs: them.name, lang: state.views[to]?.me.lang ?? 'hi' });
+  const [url, setUrl] = useState('');
+  const [note, setNote] = useState('');
+  const box = useRef(null);
+  useEffect(() => { box.current.showModal(); }, []);
+  const field = (name) => ({ value: f[name], onInput: (e) => setF({ ...f, [name]: e.target.value }) });
+  const message = `Hi ${f.theirs}, this is ${f.mine}. Please open this on your phone to talk with Aarohi, our family assistant: ${url}`;
+  async function make(e) {
+    e.preventDefault(); setNote('');
+    try {
+      const res = await fetch(`${API}/guest-link`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ to, ...f }) });
+      const reply = await res.json();
+      if (!res.ok) throw new Error(reply.error);
+      setUrl(`${location.origin}/guest/#${reply.token}`);
+    } catch (x) { setNote(x.message); }
+  }
+  return html`<dialog class="invite" ref=${box} onClose=${close} aria-label=${`Invite ${them.name}`}>
+    ${!url ? html`<form onSubmit=${make}><h2>Invite ${them.name} on their own phone</h2>
+      <p>They get their own Aarohi, in their language. You each see only your own side.</p>
+      <label>Your name<input required maxlength="40" ...${field('mine')}/></label>
+      <label>Their name<input required maxlength="40" ...${field('theirs')}/></label>
+      <label>Their language<select ...${field('lang')}>${Object.entries(state.languages).map(([id, name]) => html`<option value=${id}>${name}</option>`)}</select></label>
+      <small>If you’ve already played their part here, they’ll see it. Press Start over first for a clean start.</small>
+      ${note && html`<p class="error" role="alert">${note}</p>`}
+      <div class="row"><button class="main grow">Make the link</button><button type="button" class="plain" onClick=${() => box.current.close()}>Cancel</button></div></form>`
+    : html`<h2>Send this link to ${f.theirs}</h2>
+      <p>It works once, on the first phone that joins. Send it only to them.</p>
+      <input readonly aria-label="Private link" value=${url} onFocus=${(e) => e.target.select()}/>
+      ${!state.public && html`<p class="error">This copy runs only on your computer, so the link won’t open on another phone. Use the live site for that.</p>`}
+      <a class="button" href=${`https://wa.me/?text=${encodeURIComponent(message)}`} target="_blank" rel="noreferrer">Send on WhatsApp</a>
+      <button onClick=${() => navigator.clipboard.writeText(url).then(() => setNote('Copied.'), () => setNote('Select the link above and copy it.'))}>Copy link</button>
+      ${note && html`<p role="status">${note}</p>`}
+      <small>Once they join, you can’t see their side here. Everything is forgotten after 2 hours without use, if the demo restarts, or when you press Start over.</small>
+      <button class="plain" onClick=${() => box.current.close()}>Close</button>`}</dialog>`;
+}
+
+/** One person's own phone, filling the screen. */
+function GuestApp() {
+  const [state, setState] = useState(null);
+  const [hello, setHello] = useState(null);
+  const [problem, setProblem] = useState('');
+  const [toast, setToast] = useState('');
+  const latest = useRef(0);
+  const [joined, setJoined] = useState(false);
+  const send = async (path) => {
+    const res = await fetch(`${API}/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: location.hash.slice(1) }) });
+    const reply = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(reply.error ?? 'Something went wrong. Please try again.');
+    return reply;
+  };
+  const enter = () => { history.replaceState(null, '', '/guest/'); setJoined(true); };
+  const load = async () => {
+    const n = ++latest.current;
+    try {
+      const res = await fetch(`${API}/state`);
+      const next = await res.json();
+      if (n !== latest.current) return;
+      if (!res.ok) return setProblem(next.error);
+      setProblem(''); setState(next);
+    } catch { if (n === latest.current) setToast('No connection. Trying again…'); }
+  };
+  useEffect(() => {
+    if (location.hash.length < 2) return setJoined(true);
+    send('look').then((r) => (r.joined ? enter() : setHello(r)), (e) => setProblem(e.message));
+  }, []);
+  useEffect(() => {
+    if (!joined) return;
+    let changes; let again;
+    const listen = () => {
+      changes = new EventSource(`${API}/changes`);
+      changes.onmessage = load;
+      changes.onerror = () => { load(); if (changes.readyState === EventSource.CLOSED) { clearTimeout(again); again = setTimeout(listen, 10_000); } };
+    };
+    // Phones pause the page while another app is open.
+    const back = () => { if (!document.hidden) load(); };
+    listen(); load(); document.addEventListener('visibilitychange', back);
+    return () => { changes.close(); clearTimeout(again); document.removeEventListener('visibilitychange', back); };
+  }, [joined]);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 5000); return () => clearTimeout(t); }, [toast]);
+  const ask = (promise) => promise.then(() => true, (e) => { setToast(e.message); return false; });
+  const v = state && Object.values(state.views)[0];
+  if (problem) return html`<main class="own"><div class="phone two"><div class="body welcome"><${Aarohi} mood="concern"/><p role="alert">${problem}</p></div></div></main>`;
+  if (hello && !joined) return html`<main class="own"><div class="phone two"><div class="body welcome"><${Aarohi} mood="happy"/><h2>${hello.title}</h2>${hello.lines.map((l) => html`<p>${l}</p>`)}
+    <button class="main" onClick=${() => send('join').then(enter, (e) => setProblem(e.message))}>${hello.join}</button></div></div></main>`;
+  if (!v) return html`<p style="padding:24px">Loading…</p>`;
+  return html`<main class="own"><${Phone} two v=${v} state=${state} ask=${ask}/></main>${toast && html`<div class="toast" role="alert">${toast}</div>`}`;
+}
+
 function App() {
+  const [inviting, setInviting] = useState(null);
   const [state, setState] = useState(null);
   const [other, setOther] = useState('');
   const [seen, setSeen] = useState({});
@@ -567,12 +712,12 @@ function App() {
   const demo = useRef(null);
   const load = async () => {
     const n = ++latest.current;
-    const reply = await fetch(`/api/state?for=madhav,${shown.current}`);
+    const reply = await fetch(`${API}/state?for=madhav,${shown.current}`);
     const next = await reply.json();
     if (!reply.ok) return setProblem(next.error);
     setProblem('');
     if (n !== latest.current) return;
-    if (next.demo !== demo.current || !next.views[shown.current]) {
+    if (next.demo !== demo.current || !(next.views[shown.current] || next.away.includes(shown.current))) {
       demo.current = next.demo; seq.current = next.focus.seq; world.current++; setSeen({});
       if (next.focus.person !== shown.current) return setOther(next.focus.person);
     }
@@ -586,14 +731,14 @@ function App() {
   };
   useEffect(() => { load(); }, [other]);
   useEffect(() => {
-    const changes = new EventSource('/api/changes');
+    const changes = new EventSource(`${API}/changes`);
     changes.onmessage = load;
     return () => changes.close();
   }, []);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 5000); return () => clearTimeout(t); }, [toast]);
   const ask = (promise) => promise.then(() => true, (e) => { setToast(e.message); return false; });
   if (problem) return html`<p role="alert" style="padding:24px">${problem}</p>`;
-  if (!state?.views[other]) return html`<p style="padding:24px">Loading…</p>`;
+  if (!state || !(state.views[other] || state.away.includes(other))) return html`<p style="padding:24px">Loading…</p>`;
   const right = state.views[other];
   const people = state.people.filter((p) => p.id !== 'madhav');
   const count = Object.fromEntries(people.map((p) => [p.id, p.count]));
@@ -602,18 +747,20 @@ function App() {
     <header class="top"><div class="title"><h1>${state.demos[state.demo]}</h1></div>
       <div class="people" role="group" aria-label="Demo">${Object.entries(state.demos).map(([id, title]) => html`<button aria-pressed=${id === state.demo} title=${title} onClick=${() => { if (id !== state.demo) { stop(); ask(post('demo', { demo: id })); } }}>Demo ${id}</button>`)}</div><b>${day(state.today, { weekday: 'long', day: 'numeric', month: 'long' })}</b>
       ${!state.story.includes('home') && html`<button onClick=${() => ask(post('fillIn'))}>Skip setup</button>`}
-      <button class="main" onClick=${() => { stop(); ask(post('nextDay')); }}>Next day</button><button onClick=${() => { stop(); world.current++; setSeen({}); ask(post('reset')); }}>Start over</button></header>
-    ${(state.public || state.limited) && html`<p class="notice">${state.limited ? 'The demo has used up its Sarvam requests for now, so simple rules and your browser’s voice have taken over.' : 'A demo with pretend people. Only you can see what you do here, and it is forgotten after 2 hours without use. What you type, say or upload goes to Sarvam, so please don’t use real private details.'}</p>`}
+      <button class="main" onClick=${() => { stop(); ask(post('nextDay')); }}>Next day</button><button onClick=${() => { stop(); world.current++; setSeen({}); numbers.clear(); ask(post('reset')); }}>Start over</button></header>
+    ${(state.public || state.limited) && html`<p class="notice">${state.limited ? 'The demo has used up its Sarvam requests for now, so simple rules and your browser’s voice have taken over.' : 'A demo with pretend people. Only you, and anyone you send a link to, can use it, and it is forgotten after 2 hours without use. What you type, say or upload goes to Sarvam, so please don’t use real private details.'}</p>`}
     <main class="stage">
-      <section><div class="caption"><h2>Madhav’s phone</h2></div><${Phone} key=${`m${world.current}`} v=${state.views.madhav} state=${state} ask=${ask}/></section>
+      <section><div class="caption"><h2>${state.views.madhav.me.name.split(' ')[0] || 'Madhav'}’s phone</h2></div><${Phone} key=${`m${world.current}`} v=${state.views.madhav} state=${state} ask=${ask} inviteOut=${setInviting}/></section>
       <aside class="guide"><${Story} key=${state.demo} steps=${STORY[state.demo]} done=${state.story}/>
-        <section class="more"><h3>More to try</h3><${More} title="Set a call goal" steps=${GOAL_STORY} done=${state.story}/><${More} title="Give Aarohi a whole task" steps=${AGENT_STORY} done=${state.story}/>${state.demo === '1' && html`<${More} title="Legacy Vault" steps=${VAULT_STORY} done=${state.story}/>`}</section>
+        <section class="more"><h3>More to try</h3><${More} title="Use two real phones" steps=${GUEST_STORY} done=${state.story}/><${More} title="Set a call goal" steps=${GOAL_STORY} done=${state.story}/><${More} title="Give Aarohi a whole task" steps=${AGENT_STORY} done=${state.story}/>${state.demo === '1' && html`<${More} title="Legacy Vault" steps=${VAULT_STORY} done=${state.story}/>`}</section>
         <details class="services"><summary>Powered by Sarvam <small>${state.calls.mind + state.calls.voice} requests</small></summary>
           <label><input type="checkbox" checked=${state.use.mind} disabled=${!state.available} onChange=${(e) => ask(post('use', { mind: e.target.checked }))}/><span>Understanding<br/><small>Sarvam 105B, Translate, Vision, Prism and embeddings. ${state.calls.mind} requests${state.calls.failed ? `, ${state.calls.failed} failed` : ''}</small></span></label>
           <label><input type="checkbox" checked=${state.use.voice} disabled=${!state.available} onChange=${(e) => ask(post('use', { voice: e.target.checked }))}/><span>Voice<br/><small>Saaras listens, Bulbul speaks. ${state.calls.voice} requests</small></span></label>
           <small>Switched off, simple rules and the browser’s own voice take over. Chrome then sends recordings to Google.</small></details></aside>
-      <section><div class="caption"><div class="people">${people.map((p) => html`<button aria-pressed=${p.id === other} onClick=${() => setOther(p.id)}>${p.name}${p.relation ? `, ${p.relation}` : ''}${p.id !== other && p.count > (seen[p.id] ?? 0) && html`<span class="dot" title="New"></span>`}</button>`)}</div></div>
+      <section><div class="caption"><div class="people">${people.map((p) => html`<button aria-pressed=${p.id === other} onClick=${() => setOther(p.id)}>${p.name}${p.relation ? `, ${p.relation}` : ''}${p.id !== other && !state.away.includes(p.id) && p.count > (seen[p.id] ?? 0) && html`<span class="dot" title="New"></span>`}</button>`)}
+          ${state.story.includes('home') && !!people.find((p) => p.id === other)?.relation && !state.away.includes(other) && html`<button class="out" onClick=${() => setInviting(other)}>Invite on a real phone</button>`}</div></div>
+        ${!right && html`<div class="phone two"><div class="body welcome"><${Aarohi} mood="happy"/><h2>${people.find((p) => p.id === other)?.name} is on their own phone</h2><p>Only they can see their side now. Their answers come to your phone here.</p><small>To play both parts again, press Start over. It clears everything for both of you.</small></div></div>`}
         ${right && html`<${Phone} key=${`${other}${world.current}`} two v=${right} state=${state} ask=${ask}/>`}</section>
-    </main>${toast && html`<div class="toast" role="alert">${toast}</div>`}`;
+    </main>${inviting && html`<${InviteOut} key=${inviting} state=${state} to=${inviting} close=${() => setInviting(null)}/>`}${toast && html`<div class="toast" role="alert">${toast}</div>`}`;
 }
-render(html`<${App}/>`, document.getElementById('app'));
+render(html`<${GUEST ? GuestApp : App}/>`, document.getElementById('app'));

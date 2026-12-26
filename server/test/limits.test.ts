@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { request } from 'node:http';
 import { test } from 'node:test';
+import { createGuests } from '../butler/guests.ts';
 import { createBudget, createRooms, trim } from '../butler/limits.ts';
 
 test('paid requests stop at the visitor’s limit, at everyone’s limit, and start again the next day', () => {
@@ -60,7 +61,63 @@ test('on a public address, visitors can’t see each other, and other sites are 
     const homes = async (cookie: string) => JSON.parse((await ask('/api/state?for=madhav', { cookie })).text).views.madhav.homes.length;
     assert.deepEqual([await homes(one), await homes(two)], [1, 0]);
     assert.equal((await ask('/api/do/chat', { cookie: one }, 'x'.repeat(200_000))).status, 413);
+
+    // Papa on his own phone
+    const from = (cookie: string) => ({ cookie, origin: 'https://aarohi.test' });
+    const post = (path: string, cookie: string, body: object) => ask(path, from(cookie), JSON.stringify(body));
+    const made = await post('/api/guest-link', one, { to: 'suresh', mine: 'Asha', theirs: 'Mohan', lang: 'en' });
+    const { token } = JSON.parse(made.text);
+    assert.equal((await ask('/guest/')).status, 200);
+    assert.equal((await ask('/guest/api/state')).status, 403);
+    assert.match((await post('/guest/api/look', '', { token })).text, /Mohan, Asha invites you/);
+    assert.equal((await post('/guest/api/join', '', { token: 'wrong' })).status, 403);
+    const joined = await post('/guest/api/join', '', { token });
+    assert.match(joined.cookie, /Path=\/guest; HttpOnly; Secure; SameSite=Lax/);
+    const papa = joined.cookie.split(';')[0];
+    assert.equal((await post('/guest/api/join', '', { token })).status, 403, 'a link works once');
+    const seen = JSON.parse((await ask('/guest/api/state?for=madhav,seema&as=madhav', { cookie: papa })).text);
+    assert.deepEqual([Object.keys(seen.views), seen.people, seen.story], [['suresh'], [], []], 'only his own side');
+    assert.equal(seen.views.suresh.me.birthday, null, 'the pretend birthday is gone');
+    for (const action of ['reset', 'nextDay', 'demo', 'use', 'login', 'invite', 'fillIn']) assert.equal((await post(`/guest/api/do/${action}`, papa, {})).status, 404, action);
+    assert.equal((await post('/guest/api/guest-link', papa, { to: 'seema', mine: 'a', theirs: 'b' })).status, 404);
+    assert.equal((await post('/guest/api/do/lang', papa, { as: 'madhav', lang: 'hi' })).status, 200);
+    const mine = JSON.parse((await ask('/api/state?for=madhav,suresh', { cookie: one })).text);
+    assert.deepEqual([Object.keys(mine.views), mine.away, mine.views.madhav.me.lang], [['madhav'], ['suresh'], 'en'], 'the page can’t see his side, and he changed only his own language');
+    assert.equal((await post('/api/do/lang', one, { as: 'suresh', lang: 'en' })).status, 400);
+    assert.equal((await post('/api/do/lang', one, { as: ['suresh'], lang: 'en' })).status, 400);
+    assert.equal((await ask('/api/speak/x?as=suresh', { cookie: one })).status, 400);
+    assert.equal((await post('/api/guest-link', one, { to: 'suresh', mine: 'a', theirs: 'b', lang: 'en' })).status, 400, 'no second way in');
+    assert.equal((await ask('/api/state', { cookie: papa })).status, 400, 'his cookie opens nothing else');
+    assert.equal((await post('/api/do/reset', one, {})).status, 200);
+    assert.equal((await ask('/guest/api/state', { cookie: papa })).status, 403, 'it ends when the visitor starts over');
   } finally {
     server.kill();
   }
+});
+
+test('a private link works once, a new one replaces an unused one, and all end together', () => {
+  const g = createGuests();
+  const old = g.link('r', 'suresh')!;
+  const token = g.link('r', 'suresh')!;
+  assert.equal(g.join(old), null);
+  const session = g.join(token)!;
+  assert.equal(g.join(token), null);
+  assert.deepEqual([g.who(session), g.away('r'), g.away('other')], [{ room: 'r', person: 'suresh' }, ['suresh'], []]);
+  assert.equal(g.link('r', 'suresh'), null);
+  g.end('r');
+  assert.deepEqual([g.who(session), g.look(token)], [null, null]);
+});
+
+test('an open room can be looked up without opening a new one', () => {
+  let now = 0;
+  const closed: string[] = [];
+  const rooms = createRooms({ max: 2, idleMs: 100, replaceMs: 50, now: () => now, open: (id) => id, close: (_, id) => closed.push(id) });
+  assert.equal(rooms.peek('a'), null);
+  rooms.get('a');
+  now = 90;
+  assert.equal(rooms.peek('a'), 'a');
+  now = 180;
+  assert.equal(rooms.peek('a'), 'a', 'looking counts as use');
+  now = 300;
+  assert.deepEqual([rooms.peek('a'), closed, rooms.size()], [null, ['a'], 0]);
 });

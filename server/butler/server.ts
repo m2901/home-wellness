@@ -6,7 +6,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { getCookie, setCookie } from 'hono/cookie';
 import { LlmError } from '../src/llm/llm.ts';
@@ -17,6 +17,7 @@ import type { Audio } from '../src/voice/voice.ts';
 import { sarvamBrain, simpleBrain } from './brain.ts';
 import { addDays, REPEATS } from './dates.ts';
 import { CannotRead, pageText, readPage, type Page } from './fetch-page.ts';
+import { createGuests } from './guests.ts';
 import { bySentence, createWording, inTheirLanguage, isRegional, REGIONAL, spokenIn, type Translate } from './languages.ts';
 import { createBudget, createRooms, NO_LIMITS, trim } from './limits.ts';
 import { FIELDS, GROUPS, LABELS, VaultProblem } from './vault.ts';
@@ -48,8 +49,13 @@ const documents = new Map<string, Promise<string>>();
 const translated = new Map<string, string | null>();
 const LIMIT = 'This demo has used up its Sarvam requests for now.';
 
-/** Everything one visitor sees. Nobody else can reach it. */
-function openRoom() {
+const guests = createGuests();
+/** Paths that take JSON, where "as" says whose phone it is. */
+const TYPED = /^\/api\/(do\/[^/]+|draft-track|vault-draft)$/;
+
+/** Everything one visitor sees. Only someone they send a link to can reach it, and only as themselves. */
+function openRoom(roomId: string) {
+const away = () => guests.away(roomId);
 const purse = budget.visitor();
 let links = 0;
 /** Counted before every paid request. */
@@ -133,16 +139,25 @@ const empty = () => { for (const map of [recordings, files]) for (const id of [.
 const listeners = new Set<() => void>();
 const changed = () => { for (const tell of listeners) tell(); };
 
-const app = new Hono();
+const app = new Hono<{ Bindings: { /** Set for someone on their own phone. They can only be themselves. */ guest?: string } }>();
 app.onError((err, c) => {
   if (err instanceof Problem || err instanceof VaultProblem || err instanceof CannotRead) return c.json({ error: err.message }, 400);
   console.error(err);
   return c.json({ error: 'Something went wrong. Please try again.' }, 500);
 });
 
+// Whoever has their own phone can't be seen or played from the page that invited them.
+app.use('/api/*', async (c, next) => {
+  if (!c.env.guest) {
+    const as = TYPED.test(c.req.path) ? (await c.req.json<Body>().catch(() => null))?.as : c.req.query('as');
+    if (away().includes(String(as ?? ''))) throw new Problem('They’re using their own phone now.');
+  }
+  await next();
+});
 app.get('/api/state', (c) => c.json({
-  ...world.overview(), views: Object.fromEntries((c.req.query('for') ?? '').split(',').filter(world.knows).map((id) => [id, inTheirLanguage(world.view(id), wording)])),
+  ...world.overview(), away: c.env.guest ? [] : away(), views: Object.fromEntries((c.req.query('for') ?? '').split(',').filter((id) => world.knows(id) && (c.env.guest ? id === c.env.guest : !away().includes(id))).map((id) => [id, inTheirLanguage(world.view(id), wording)])),
   vaultGroups: GROUPS, vaultLabels: LABELS, relations: relations(), demo, demos: Object.fromEntries(Object.entries(DEMOS).map(([id, d]) => [id, d.title])), fileTypes: Object.keys(DOC_TYPES).concat('txt').map((t) => `.${t}`).join(','), repeats: REPEATS, use: { mind: minded(), voice: voiced() }, calls, available: !!smart && purse.left(), limited: !!smart && !purse.left(), public: !!PUBLIC,
+  ...(c.env.guest ? { guest: true, people: [], demos: {}, story: [], relations: {}, focus: null } : {}),
   languages: { en: 'English', hi: 'Hinglish', ...(minded() ? Object.fromEntries(Object.entries(REGIONAL).map(([id, l]) => [id, l.name])) : {}) },
 }));
 app.get('/api/changes', () => {
@@ -214,7 +229,7 @@ const actions: Record<string, (who: string, b: Body) => unknown> = {
     demo = String(b.demo);
     actions.reset('', {});
   },
-  reset: () => { world = newWorld(); empty(); },
+  reset: () => { guests.end(roomId); world.stopAll(); world = newWorld(); empty(); },
   use: (_, b) => {
     if (typeof b.mind === 'boolean') use.mind = b.mind && !!smart;
     if (typeof b.voice === 'boolean') use.voice = b.voice && !!stt;
@@ -234,6 +249,16 @@ app.post('/api/do/:action', async (c) => {
   return c.json({ ok: true });
 });
 
+/** A private link for someone's own phone. The page adds its own address in front. */
+app.post('/api/guest-link', async (c) => {
+  const b = await c.req.json<Body>();
+  if (c.env.guest) return c.notFound();
+  if (away().includes(String(b.to))) throw new Problem('They’re already on their own phone. Press Start over to begin again.');
+  const to = world.beforeGuest('madhav', b.to, b.mine, b.theirs);
+  world.setLang(to, b.lang);
+  changed();
+  return c.json({ token: guests.link(roomId, to) });
+});
 app.post('/api/draft-track', async (c) => {
   const body = await c.req.json<Body>();
   const who = String(body.as ?? '');
@@ -332,10 +357,21 @@ app.get('/api/speak/:item', async (c) => {
   }
 });
 
-return { app, changed, close: () => { world.stopAll(); empty(); listeners.clear(); } };
+/** What someone reads before joining, in the language that was picked for them. */
+async function welcome(who: string) {
+  const [by, name, lang] = [world.names('madhav'), world.names(who), world.lang(who)];
+  const [en, hi] = [
+    [`${name}, ${by} invites you`, `I’m Aarohi, an assistant for your family. I ask how you are and take your answer to ${by}.`, `${by} gets what you send and its main points, including about your health. ${by} can’t see the rest of your side.`, 'Your messages and recordings are sent to a company named Sarvam, which turns them into text and finds the meaning. This is a demo: it is forgotten after 2 hours without use, so please don’t share private details. In an emergency, call 112.', 'Join'],
+    [`${name}, ${by} ne aapko bulaya hai`, `Main Aarohi hoon, aapke parivaar ki assistant. Main aapka haal poochkar ${by} tak pahunchati hoon.`, `Aap jo bhejenge aur uski zaroori baatein, sehat ki bhi, ${by} ko milengi. Baaki aapki taraf ka kuch ${by} nahi dekh sakte.`, 'Aap jo likhte ya bolte hain, use samajhne ke liye Sarvam ko bheja jaata hai. Yeh ek demo hai: 2 ghante istemaal na ho toh sab mit jaata hai, isliye niji jaankari na dein. Emergency mein 112 par call karein.', 'Shuru karein'],
+  ];
+  const said = isRegional(lang) ? await Promise.all(en.map(async (x) => (await wording.get(x, lang)) ?? x)) : lang === 'hi' ? hi : en;
+  return { title: said[0], lines: said.slice(1, 4), join: said[4] };
 }
 
-const rooms = createRooms({ max: PUBLIC ? 150 : 1, idleMs: PUBLIC ? 2 * 3600_000 : Infinity, replaceMs: 10 * 60_000, now: Date.now, open: openRoom, close: (room) => room.close() });
+return { app, changed, welcome, joined: (who: string) => { world.guestJoined(who); changed(); }, close: () => { world.stopAll(); empty(); listeners.clear(); } };
+}
+
+const rooms = createRooms({ max: PUBLIC ? 150 : 1, idleMs: PUBLIC ? 2 * 3600_000 : Infinity, replaceMs: 10 * 60_000, now: Date.now, open: openRoom, close: (room, id) => { guests.end(id); room.close(); } });
 const COOKIE = 'aarohi';
 const VISITOR = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 
@@ -352,18 +388,70 @@ app.use(async (c, next) => {
   c.header('Referrer-Policy', 'no-referrer');
 });
 const upTo = (maxSize: number, error: string) => bodyLimit({ maxSize, onError: (c) => c.json({ error }, 413) });
-app.use('/api/file', upTo(MAX_FILE, 'That file is too big. The limit is 10 MB.'));
-app.use('/api/audio', upTo(MAX_AUDIO, 'That recording is too long.'));
-app.use('/api/do/*', upTo(100_000, 'That is too long.'));
-app.use('/api/draft-track', upTo(100_000, 'That is too long.'));
-app.use('/api/vault-draft', upTo(100_000, 'That is too long.'));
+for (const at of ['', '/guest']) {
+  app.use(`${at}/api/file`, upTo(MAX_FILE, 'That file is too big. The limit is 10 MB.'));
+  app.use(`${at}/api/audio`, upTo(MAX_AUDIO, 'That recording is too long.'));
+  app.use(`${at}/api/do/*`, upTo(100_000, 'That is too long.'));
+  app.use(`${at}/api/draft-track`, upTo(100_000, 'That is too long.'));
+  app.use(`${at}/api/vault-draft`, upTo(100_000, 'That is too long.'));
+  app.use(`${at}/api/guest-link`, upTo(10_000, 'That is too long.'));
+}
+app.use('/guest/api/look', upTo(1000, 'That is too long.'));
+app.use('/guest/api/join', upTo(1000, 'That is too long.'));
 app.all('/api/*', (c) => {
   const id = PUBLIC ? getCookie(c, COOKIE) ?? '' : '00000000-0000-0000-0000-000000000000';
   if (!VISITOR.test(id)) return c.json({ error: 'Please allow cookies and refresh the page. They keep your demo separate from others.' }, 400);
   const room = rooms.get(id);
   if (!room) return c.json({ error: 'The demo is full right now. Please try again in a few minutes.' }, 503);
-  return room.app.fetch(c.req.raw);
+  return room.app.fetch(c.req.raw, {});
 });
+
+// Someone in the family, on their own phone. Their cookie only works under /guest, so it can't mix with a visitor's own room.
+const GUEST_COOKIE = 'aarohi_guest';
+const GUEST_MAY = new Set(['respond', 'act', 'chat', 'attach', 'vaultSave', 'vaultRemove', 'vaultDrop', 'vaultSummary', 'vaultShare', 'vaultRevoke', 'vaultOpen', 'vaultClose', 'call', 'contact', 'details', 'moveReminder', 'finishTodo', 'addTrack', 'removeTrack', 'forget', 'goal', 'lang', 'next', 'stopTask']);
+const GUEST_PATHS = /^\/api\/(state|changes|draft-track|vault-draft|audio|audio\/[^/]+|file|file\/[^/]+|transcribe\/[^/]+|speak\/[^/]+)$/;
+const ENDED = 'This link has ended. Please ask for a new one.';
+const linkOf = async (c: Context) => {
+  const token = (await c.req.json<{ token?: unknown }>().catch(() => null))?.token;
+  const link = typeof token === 'string' ? guests.look(token) : null;
+  const room = link && rooms.peek(link.room);
+  return link && room ? { token: token as string, link, room } : null;
+};
+app.post('/guest/api/look', async (c) => {
+  const found = await linkOf(c);
+  if (!found) return c.json({ error: ENDED }, 404);
+  if (found.link.session) return found.link.session === getCookie(c, GUEST_COOKIE) ? c.json({ joined: true }) : c.json({ error: 'This link has already been used on another phone.' }, 403);
+  return c.json(await found.room.welcome(found.link.person));
+});
+app.post('/guest/api/join', async (c) => {
+  const found = await linkOf(c);
+  const session = found && guests.join(found.token);
+  if (!found || !session) return c.json({ error: found ? 'This link has already been used on another phone.' : ENDED }, 403);
+  setCookie(c, GUEST_COOKIE, session, { httpOnly: true, secure: !!PUBLIC, sameSite: 'Lax', path: '/guest', maxAge: 86_400 });
+  found.room.joined(found.link.person);
+  return c.json({ ok: true });
+});
+app.all('/guest/api/*', async (c) => {
+  const guest = guests.who(getCookie(c, GUEST_COOKIE) ?? '');
+  const room = guest && rooms.peek(guest.room);
+  if (!guest || !room) return c.json({ error: ENDED }, 403);
+  const url = new URL(c.req.url);
+  url.pathname = c.req.path.slice('/guest'.length);
+  const action = /^\/api\/do\/([^/]+)$/.exec(url.pathname)?.[1];
+  if (action ? !GUEST_MAY.has(action) : !GUEST_PATHS.test(url.pathname)) return c.json({ error: 'Not found.' }, 404);
+  // Whatever was asked for, it is as themselves.
+  url.searchParams.set('as', guest.person);
+  url.searchParams.set('for', guest.person);
+  const headers = { 'Content-Type': c.req.header('content-type') ?? 'application/json' };
+  let body: BodyInit | undefined;
+  if (c.req.method === 'POST') {
+    if (TYPED.test(url.pathname)) body = JSON.stringify({ ...await c.req.json<object>().catch(() => ({})), as: guest.person });
+    else body = await c.req.arrayBuffer();
+  }
+  return room.app.fetch(new Request(url, { method: c.req.method, headers, body }), { guest: guest.person });
+});
+app.get('/guest', (c) => c.redirect('/guest/'));
+app.get('/guest/', serveStatic({ path: new URL('web/index.html', import.meta.url).pathname }));
 // The visitor's own room begins with the page itself.
 app.use('/', async (c, next) => {
   if (PUBLIC && !VISITOR.test(getCookie(c, COOKIE) ?? '')) setCookie(c, COOKIE, randomUUID(), { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: 86_400 });

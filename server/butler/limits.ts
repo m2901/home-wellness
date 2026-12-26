@@ -32,9 +32,9 @@ export function createBudget(limits: Limits, today: () => string) {
 }
 
 /** One private room per visitor. Rooms nobody has used for a while are forgotten. */
-export function createRooms<R>(opts: { max: number; idleMs: number; /** A full house may replace a room this idle. */ replaceMs: number; now: () => number; open: () => R; close: (room: R) => void }) {
+export function createRooms<R>(opts: { max: number; idleMs: number; /** A full house may replace a room this idle. */ replaceMs: number; now: () => number; open: (id: string) => R; close: (room: R, id: string) => void }) {
   const rooms = new Map<string, { room: R; used: number }>();
-  const drop = (id: string) => { const r = rooms.get(id); rooms.delete(id); if (r) opts.close(r.room); };
+  const drop = (id: string) => { const r = rooms.get(id); rooms.delete(id); if (r) opts.close(r.room, id); };
   return {
     /** Null when every room is in use. */
     get(id: string): R | null {
@@ -47,9 +47,17 @@ export function createRooms<R>(opts: { max: number; idleMs: number; /** A full h
         if (now - r.used < opts.replaceMs) return null;
         drop(oldest);
       }
-      const room = opts.open();
+      const room = opts.open(id);
       rooms.set(id, { room, used: now });
       return room;
+    },
+    /** A room that is already open. Never opens one. */
+    peek(id: string): R | null {
+      const found = rooms.get(id);
+      if (!found) return null;
+      if (opts.now() - found.used >= opts.idleMs) { drop(id); return null; }
+      found.used = opts.now();
+      return found.room;
     },
     size: () => rooms.size,
   };

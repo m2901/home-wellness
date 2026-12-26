@@ -20,6 +20,17 @@ go straight to the story. Your visit is private to you, but use made-up details.
 [Play the video](docs/aarohi-demo.mp4). It is the real app running with Sarvam. The people and the call are pretend, all the voices are
 Sarvam Bulbul, and Papa's voice note was played into the recorder instead of spoken into a microphone.
 
+## Use it on two real phones
+
+1. On the [live site](https://aarohi-9s6l.onrender.com/), press **Skip setup**, then **Invite on a real phone** above Papa's phone.
+2. Enter both names, choose his language, and send him the private link, for example on WhatsApp.
+3. He presses Join and gets his own Aarohi. You each see only your own side. The link works once, and the page that invited him can no longer see or
+   play his part.
+4. Add his number in the **Family** tab, and **Call** opens your phone's own dialler. The number stays in your browser. Aarohi then asks if you
+   got to talk, because she can't know.
+
+It is still a demo: everything is forgotten after 2 hours without use or when the server restarts.
+
 ## Run it yourself
 
 Needs Node 24 or newer (`brew install node@24`).
@@ -32,7 +43,7 @@ npm run butler           # open http://localhost:4300
 
 The product idea as a clickable web demo: two phones, each with its own animated assistant, Aarohi. In `server/`, run
 `npm run butler` and open http://localhost:4300. Press **Skip setup** to jump past onboarding, and **Next day** to see
-reminders. On your computer only you can open it, and it forgets everything when stopped. Calls are pretend.
+reminders. On your computer only you can open it, and it forgets everything when stopped. Calls are pretend unless you add a phone number.
 
 Put `SARVAM_API_KEY` in `server/.env` first. Sarvam does the understanding and the talking:
 

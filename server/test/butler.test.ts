@@ -777,3 +777,38 @@ test('every idea works when it is sent as it is', async () => {
     assert.ok(!w.view('madhav').ideas.includes(remind));
   }
 });
+
+test('a real call counts only once they say they spoke, and never rings the pretend phone', async () => {
+  const w = createWorld({ today: TODAY, brain: () => simpleBrain, family: ['suresh'], goals: true });
+  w.fillIn();
+  const goal = () => w.view('madhav').goals[0];
+  w.contact('madhav', 'suresh');
+  assert.equal(card(w, 'madhav')!.callTo, 'suresh');
+  await pick(w, 'madhav', 'call', { dialled: true });
+  assert.equal(w.view('suresh').call, null);
+  assert.match(card(w, 'madhav')!.text, /Did you get to talk to your father/);
+  await pick(w, 'madhav', 'missed');
+  assert.equal(goal().done, 1);
+  assert.match(card(w, 'madhav')!.text, /voice note instead/);
+  await pick(w, 'madhav', 'call', { dialled: true });
+  await pick(w, 'madhav', 'spoke');
+  assert.equal(goal().done, 2);
+  assert.match(card(w, 'madhav')!.text, /reached your goal.*How did the call/);
+});
+
+test('someone on their own phone: pretend dates and calls are cleared, and a call needs a number', async () => {
+  const w = createWorld({ today: TODAY, brain: () => simpleBrain, family: ['suresh', 'seema'], goals: true });
+  assert.throws(() => w.beforeGuest('madhav', 'suresh', 'Asha', 'Mohan'), /Add them/);
+  w.fillIn();
+  assert.throws(() => w.beforeGuest('madhav', 'suresh', 'Asha', ' '), /both names/);
+  w.beforeGuest('madhav', 'suresh', 'Asha', 'Mohan');
+  w.guestJoined('suresh');
+  const [papa, mummy] = w.view('madhav').goals;
+  assert.deepEqual([papa.name, papa.done, papa.ago, mummy.ago], ['Mohan', 0, null, 2]);
+  assert.match(texts(w, 'madhav'), /Mohan is on their own phone/);
+  assert.equal(w.view('suresh').me.birthday, null);
+  w.contact('madhav', 'suresh');
+  await assert.rejects(pick(w, 'madhav', 'call'), /phone number first/);
+  await pick(w, 'madhav', 'call', { dialled: true }); // the card is still open
+  assert.match(card(w, 'madhav')!.text, /Did you get to talk/);
+});
