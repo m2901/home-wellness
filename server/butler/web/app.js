@@ -102,7 +102,7 @@ function play(item, who, use, done) {
   me.audio = new Audio(item.audio ? `${API}/audio/${item.audio}?as=${who}` : `${API}/speak/${item.id}?as=${who}`);
   me.audio.onended = end;
   me.audio.onerror = read;
-  me.audio.play().catch(() => {});
+  me.audio.play().catch((why) => { if (why.name === 'NotAllowedError') end(); });
 }
 
 const Play = () => html`<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M5 2.5v15l13-7.5z"/></svg>`;
@@ -139,7 +139,7 @@ function Attach({ v, use, types, close }) {
     } catch (x) { setError(x.message); setBusy(false); }
   }
   return html`<form class="say compose" onSubmit=${send}><b>${w('Add a link or a file')}</b>
-    ${!file && html`<label>${w('Link')}<input type="url" placeholder="https://" value=${url} onInput=${(e) => setUrl(e.target.value)}/></label>`}
+    ${!file && html`<label>${w('Link')}<input type="text" inputmode="url" autocapitalize="none" autocorrect="off" placeholder="https://" value=${url} onInput=${(e) => setUrl(e.target.value)}/></label>`}
     ${!url && html`<label>${w('Or a photo, PDF or Word file')}<input type="file" accept=${types} onChange=${(e) => setFile(e.target.files[0] ?? null)}/></label>`}
     <small>${use.mind ? w('I read it and ask you before sending it to anyone. Files go to Sarvam to be read, and it can keep them for up to 8 days.') : w('Links and text files only. Photos, PDFs and Word files need Sarvam’s “Understanding” switched on.')}</small>
     ${error && html`<p class="error" role="alert">${w.any(error)}</p>`}
@@ -620,7 +620,7 @@ const STORY = {
 1: [
   ['login', 'Madhav logs in'], ['invite', 'Adds Papa and Mummy', 'In the Family tab. Or press Skip setup.'], ['accept', 'They accept', 'Pick each person above the right phone.'],
   ['checkin', 'Aarohi offers to ask about Papa’s day', 'On Madhav’s phone, press “Yes, please ask”.'], ['reply', 'Papa answers', 'Try: doctor ne operation ka bola hai, hospital dekhna padega.'], ['summary', 'The main points are saved as notes'],
-  ['todo', 'Aarohi brings up what still has to be done'], ['read', 'Madhav adds a link or a screenshot of hospitals', 'With the paperclip on his phone.'],
+  ['todo', 'Aarohi brings up what still has to be done'], ['read', 'Madhav adds a link or a screenshot of hospitals', 'Try en.wikipedia.org/wiki/Category:Hospitals_in_Delhi, or a screenshot.'],
   ['shared', 'He approves, and Papa gets the top 3'], ['chosen', 'Papa picks one'], ['nextDay', 'Next day', 'Press the button at the top.'],
 ],
 2: [

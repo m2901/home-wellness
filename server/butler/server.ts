@@ -22,6 +22,7 @@ import { bySentence, createWording, inTheirLanguage, isRegional, REGIONAL, spoke
 import { createBudget, createRooms, NO_LIMITS, trim } from './limits.ts';
 import { FIELDS, GROUPS, LABELS, VaultProblem } from './vault.ts';
 import { createWorld, Problem, RELATIONS, type Source } from './world.ts';
+import { sound } from './sound.ts';
 
 const { SARVAM_API_KEY, SARVAM_SPEAKER, BUTLER_FREE } = process.env;
 /** The public address, such as aarohi.onrender.com. Render sets it. Without one, only this computer can connect. */
@@ -293,7 +294,7 @@ app.get('/api/audio/:id', (c) => {
   const id = c.req.param('id');
   const audio = recordings.get(id);
   if (!audio || !world.ownsAudio(c.req.query('as') ?? '', id)) return c.notFound();
-  return new Response(audio.data, { headers: { 'Content-Type': audio.mimeType } });
+  return sound(c.req.header('range'), audio);
 });
 app.post('/api/file', async (c) => {
   const name = (c.req.query('name') ?? '').replace(/[\p{C}"\\/]/gu, '').slice(-100);
@@ -351,7 +352,7 @@ app.get('/api/speak/:item', async (c) => {
   }
   try {
     const audio = await spoken.get(key)!;
-    return new Response(audio.data, { headers: { 'Content-Type': audio.mimeType } });
+    return sound(c.req.header('range'), audio);
   } catch {
     return c.json({ error: 'Sarvam couldn’t speak.' }, 502);
   }
