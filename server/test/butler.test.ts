@@ -1,4 +1,4 @@
-import { wishesIn } from '../butler/places.ts';
+import { avoidIn, wishesIn } from '../butler/places.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { factsFrom, grounded, simpleBrain, sarvamBrain } from '../butler/brain.ts';
@@ -834,6 +834,16 @@ test('restaurants: what she asked for comes first, offers are not names, and gap
   assert.deepEqual([d.met, d.unmet], [['North Indian'], ['quiet']]);
   const joined = grounded({ options: [{ name: 'Flat 10% OFF Punjab Grill', detail: '4.4' }], points: [] }, pageText(LISTING).text);
   assert.equal(joined.options[0].name, 'Punjab Grill');
+});
+
+test('restaurants: food someone doesn’t want is left out, if enough others remain', async () => {
+  assert.deepEqual(avoidIn('Chinese nahi, Italian chalega'), ['Chinese']);
+  assert.deepEqual(avoidIn('I don’t mind Chinese. Not too noisy'), []);
+  const page = pageText(LISTING);
+  const less = await simpleBrain.digest({ page, want: 'a good restaurant', avoid: ['Japanese'] });
+  assert.deepEqual([less.options.map((o) => o.name), less.without], [['Pizza Yard', 'Punjab Grill', 'Wok Way'], ['Japanese']]);
+  const few = await simpleBrain.digest({ page, want: 'a good restaurant', avoid: ['Japanese', 'Italian', 'North Indian', 'Chinese'] });
+  assert.deepEqual([few.options[0].name, few.options.length, few.without], ['Last Cafe', 3, []]);
 });
 
 test('restaurants: only real wishes count', () => {

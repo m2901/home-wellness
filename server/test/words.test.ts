@@ -31,14 +31,11 @@ function used(src: string) {
   return [...keys];
 }
 
-/** Longer help text may still be in English. Buttons, tabs and headings may not. */
-const SHORT = 36;
-
-test('every button and heading on the phones has wording in every language', () => {
+test('every text on the phones has wording in every language', () => {
   const page = used(read('app.js'));
   assert.ok(page.length > 150, `only ${page.length} found`);
   const fromServer = [...Object.values(REPEATS), ...Object.values(GROUPS), ...Object.values(LABELS), ...Object.keys(RELATIONS), ...Object.values(RELATIONS).map((r) => r.category)];
-  const missing = [...page.filter((k) => k.length <= SHORT), ...fromServer, 'Family', 'Notes', 'Tracks', 'Vault', 'Call', 'Next', 'Skip', 'Every day'].flatMap((k) => LANGS.filter((l) => !WORDS[k]?.[l]?.trim()).map((l) => `${l}: ${k}`));
+  const missing = [...page, ...fromServer, 'Family', 'Notes', 'Tracks', 'Vault', 'Call', 'Next', 'Skip', 'Every day'].flatMap((k) => LANGS.filter((l) => !WORDS[k]?.[l]?.trim()).map((l) => `${l}: ${k}`));
   assert.deepEqual(missing, []);
 });
 

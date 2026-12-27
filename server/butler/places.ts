@@ -21,12 +21,16 @@ const WISHES: Record<string, RegExp> = {
   quiet: words('quiet|peaceful|calm|shaant|shant|शांत'),
 };
 const NOT = words('not|no|never|without|avoid|except|dislikes?|hates?|allerg\\p{L}*|nahi|nahin|mat|(?:don|doesn|isn|can|won)[’\']?t|नहीं|मत');
-/** What someone asked for. A clause that says "no" is left out, so "Chinese nahi" never counts as a wish for it. */
-export const wishesIn = (text: string): string[] => {
-  const clauses = text.split(/[.,;!?।\n]+|\b(?:but|par|lekin|magar)\b/i);
-  const said = (re: RegExp, no: boolean) => clauses.some((c) => re.test(c) && NOT.test(c) === no);
-  return Object.keys(WISHES).filter((k) => said(WISHES[k], false) && !said(WISHES[k], true));
-};
+/** "I don't mind Chinese" is not a no. */
+const FINE_WITH = words('mind|problem|issue|dikkat|just|only|sirf');
+const CUISINES = new Set(Object.keys(WISHES).slice(0, Object.keys(WISHES).indexOf('pure veg')));
+/** Whether any clause names this with a "no" in it, or without one. */
+const said = (text: string, wish: string, no: boolean) => text.split(/[.,;!?।\n]+|\b(?:but|par|lekin|magar)\b/i)
+  .some((c) => WISHES[wish].test(c) && (no ? NOT.test(c) && !FINE_WITH.test(c) : !NOT.test(c)));
+/** What someone asked for. "Chinese nahi" never counts as a wish for it. */
+export const wishesIn = (text: string): string[] => Object.keys(WISHES).filter((k) => said(text, k, false) && !said(text, k, true));
+/** Food someone said they don't want. */
+export const avoidIn = (text: string): string[] => [...CUISINES].filter((k) => said(text, k, true));
 export const offers = (listing: string, wish: string) => WISHES[wish].test(listing);
 export type Place = keyof typeof PLACES;
 export const placeIn = (text: string): Place | null => (Object.keys(PLACES) as Place[]).find((k) => PLACES[k].re.test(text)) ?? null;

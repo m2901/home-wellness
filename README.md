@@ -65,7 +65,8 @@ Pick a story at the top:
 
 Madhav can add a link or a file, such as a screenshot of nearby hospitals. Aarohi
 finds the first three on it, asks Madhav, and only then sends them to Papa or Priya, who picks one. Paid listings are skipped,
-or marked if there is nothing else. If Priya asked for North Indian food, places that list it come first, and Aarohi says so when the
+or marked if there is nothing else. If Priya asked for North Indian food, places that list it come first, places with food she doesn't want
+are left out when at least three others remain, and Aarohi says so when the
 page doesn't mention something, such as whether it is quiet. That matching is done in code, from the page's own words. Otherwise the order is
 the page's own, not a judgement of quality. Some sites (Google Maps lists, Practo, Justdial) can't be read from a link: add a screenshot. Files go
 to Sarvam, which can keep them for up to 8 days, so don't add real medical papers.
@@ -95,8 +96,8 @@ Pick a language at the top of either phone. Papa can speak Tamil while Madhav re
 original words under it, and notes quote what was really said. Names, hospitals to choose from and Vault details are never
 translated. Danger is checked in the person's own words as well as in the translation, so an alarm doesn't depend on
 the translation being right. Native speakers haven't checked the wording yet. Languages are one table in `butler/languages.ts`.
-Tabs, buttons and headings come from `butler/web/words.json`, and a test checks that none is missing in any language. A few
-long explanations and rare error messages are still in English.
+Tabs, buttons, headings and explanations come from `butler/web/words.json`, and a test checks that none is missing in any language.
+A few rare error messages are still in English.
 
 ### Aarohi plans it: the agent harness
 

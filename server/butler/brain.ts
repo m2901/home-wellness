@@ -23,7 +23,7 @@ export type AnalyseInput = {
 export type Option = { name: string; /** Area, rating or phone number, as the page gives it. */ detail: string };
 /** What a page or document holds: up to three things to choose from, or else its main points. */
 /** met and unmet: what was asked for that these options list, and what the page says nothing about. */
-export type Digest = { options: Option[]; points: string[]; met?: string[]; unmet?: string[] };
+export type Digest = { options: Option[]; points: string[]; met?: string[]; unmet?: string[]; /** Not wanted, so places listing it were left out. */ without?: string[] };
 export type Analysis = { facts: Fact[]; /** Null when the topic has ended. */ next: Question | null };
 
 /** Turns text into facts, a next question or an answer. It never sends anything: world.ts does. */
@@ -33,7 +33,7 @@ export interface Brain {
   search(docs: Doc[], q: { owner: string; text: string; about?: string | null }): Promise<Hit[]>;
   /** The "generation" half. Answers only from the notes given; null if they don't hold the answer. */
   answer(input: { question: string; today: Day; hits: Hit[] }): Promise<{ text: string; used: Hit[] } | null>;
-  digest(input: { page: Page; want: string; wishes?: string[] }): Promise<Digest>;
+  digest(input: { page: Page; want: string; wishes?: string[]; avoid?: string[] }): Promise<Digest>;
   /** Reads an important paper, or a spoken note about one, into a record. A draft: its owner checks it before it is saved. */
   organise(input: { text: string; title: string }): Promise<Draft>;
   /** Danger that the emergency words missed. Can only add an alarm, never cancel one. */
@@ -112,10 +112,11 @@ const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '
 /** "Flat 10% OFF", which pages print just above a name. */
 const OFFER = /^(?:flat|up ?to|get|extra)?\s*(?:₹\s?[\d,]+|\d+\s?%)\s*(?:off|discount|cashback)\b.{0,40}$/i;
 const OFFER_FIRST = /^(?:flat|up ?to|get|extra)?\s*(?:₹\s?[\d,]+|\d+\s?%)\s*(?:off|discount|cashback)\s+/i;
-/** Moves the listings that offer what was asked for to the top. The rest keep the page's own order. */
-function bestFirst(lines: string[], at: number[], wishes: string[]) {
+/** Moves the listings that offer what was asked for to the top, and leaves out those with what isn't wanted if enough others are left.
+ * The rest keep the page's own order. */
+function bestFirst(lines: string[], at: number[], wishes: string[], avoid: string[]) {
   const fits = new Map<string, string[]>();
-  if (!wishes.length || !at.length) return { text: lines.join('\n'), fits };
+  if (!(wishes.length + avoid.length) || !at.length) return { text: lines.join('\n'), fits, without: [] };
   const blocks = at.map((from, n) => {
     // A listing is a few short lines. What follows the last one is the page's own menu.
     const stop = lines.findIndex((l, i) => i > from && (AD.test(l) || /near me|^explore/i.test(l)));
@@ -123,13 +124,15 @@ function bestFirst(lines: string[], at: number[], wishes: string[]) {
     const own = lines.slice(from, to);
     const found = wishes.filter((w) => offers(own.join('\n'), w));
     fits.set(squash(own[0].replace(/ Featured$/, '')), found);
-    return { own, found, to };
+    return { own, found, to, bad: avoid.filter((w) => offers(own.join('\n'), w)) };
   });
-  const sorted = [...blocks].sort((a, b) => b.found.length - a.found.length).flatMap((b) => b.own);
-  return { text: [...lines.slice(0, at[0]), ...sorted, ...lines.slice(blocks.at(-1)!.to)].join('\n'), fits };
+  const good = blocks.filter((b) => !b.bad.length);
+  const kept = good.length >= 3 ? good : blocks;
+  const sorted = [...kept].sort((a, b) => a.bad.length - b.bad.length || b.found.length - a.found.length).flatMap((b) => b.own);
+  return { text: [...lines.slice(0, at[0]), ...sorted, ...lines.slice(blocks.at(-1)!.to)].join('\n'), fits, without: kept === good ? avoid.filter((w) => blocks.some((b) => b.bad.includes(w))) : [] };
 }
 /** Which listings on a page are paid for, and the page without them if enough others are left. */
-function paid(text: string, want: string, wishes: string[] = []) {
+function paid(text: string, want: string, wishes: string[] = [], avoid: string[] = []) {
   const lines = text.split('\n').map((l) => l.trim()).filter((l) => !OFFER.test(l));
   const listed = isListed(want);
   const at = placeIn(want) ? lines.flatMap((l, i) => (listed(l, i, lines) ? [i] : [])) : [];
@@ -139,12 +142,12 @@ function paid(text: string, want: string, wishes: string[] = []) {
   // Each listing runs until the next one starts.
   const drop = at.length - ads.length >= 3 ? ads.map((i) => [i, at.find((j) => j > i) ?? i + 1]) : [];
   const left = lines.filter((_, i) => !drop.some(([from, to]) => i >= from && i < to));
-  const { text: sorted, fits } = bestFirst(left, left.flatMap((l, i) => (at.length && listed(l, i, left) ? [i] : [])), wishes);
+  const { text: sorted, fits, without } = bestFirst(left, left.flatMap((l, i) => (at.length && listed(l, i, left) ? [i] : [])), wishes, avoid);
   return { text: sorted,
     mark: (d: Digest): Digest => {
       const options = d.options.map((o) => ({ ...o, fits: fits.get(squash(o.name)) ?? [] })).sort((a, b) => b.fits.length - a.fits.length);
       const met = wishes.filter((w) => options.some((o) => o.fits.includes(w)));
-      return { ...d, met, unmet: wishes.filter((w) => !met.includes(w)), options: options.map((o) => ({ name: o.name,
+      return { ...d, met, without, unmet: wishes.filter((w) => !met.includes(w)), options: options.map((o) => ({ name: o.name,
         detail: [names.has(squash(o.name)) ? 'Paid listing' : '', o.detail, ...o.fits.filter((f) => !squash(o.detail).includes(squash(f)))].filter(Boolean).join(', ') })) };
     } };
 }
@@ -175,8 +178,8 @@ export const simpleBrain: Brain = {
     const used = hits.filter((h) => h.score >= hits[0].score * 0.7).slice(0, 3);
     return used.length ? { text: used.map((h) => h.text).join('\n'), used } : null;
   },
-  async digest({ page, want, wishes }) {
-    const { text, mark } = paid(page.text, want, wishes);
+  async digest({ page, want, wishes, avoid }) {
+    const { text, mark } = paid(page.text, want, wishes, avoid);
     const lines = text.split('\n');
     const listed = isListed(want);
     const options = placeIn(want) ? lines.flatMap((l, i) => (listed(l, i, lines) ? [{ name: l.replace(/ Featured$/, ''), detail: RATING.test(lines[i + 1] ?? '') ? lines[i + 1] : '' }] : [])) : [];
@@ -345,9 +348,9 @@ Example, on 2026-03-02, last_answer "Bazaar gaya tha, kal gas cylinder aayega": 
         return simple;
       }
     },
-    async digest({ page, want, wishes }) {
+    async digest({ page, want, wishes, avoid }) {
       // Listing pages start with long menus, so begin just before the first place named.
-      const clean = paid(page.text, want, wishes);
+      const clean = paid(page.text, want, wishes, avoid);
       const lines = clean.text.split('\n');
       const start = placeIn(want) ? Math.max(0, lines.findIndex(isListed(want)) - 3) : 0;
       const text = lines.slice(start).join('\n').slice(0, 12_000);
@@ -368,7 +371,7 @@ Reply with compact JSON on one line, always with every field, for example {"read
       } catch (why) {
         onFail(why);
       }
-      return simpleBrain.digest({ page, want, wishes });
+      return simpleBrain.digest({ page, want, wishes, avoid });
     },
     async organise({ text, title }) {
       const simple = simpleDraft(text, title);
