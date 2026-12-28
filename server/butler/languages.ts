@@ -112,6 +112,9 @@ type FeedItem = Omit<Item, 'ref' | 'task'> & { task?: { steps: { label: string }
 type View = { me: { lang: Lang }; thinking: boolean; status: string; ideas: string[]; feed: FeedItem[]; memories: { text: string }[]; upcoming: { text: string }[] };
 
 /** One phone in its owner's language. Names to choose from and exact details stay as they were written. */
+/** Lines the page has its own wording for, in words.json. A translator took "All caught up" to mean everyone had caught up. */
+const BY_HAND = /^(?:All caught up|Waiting for .+|Working on your plan…|Thinking…)$/;
+
 export function inTheirLanguage<V extends View>(view: V, wording: Wording) {
   const lang = view.me.lang;
   if (!isRegional(lang)) return view;
@@ -153,7 +156,7 @@ export function inTheirLanguage<V extends View>(view: V, wording: Wording) {
   const note = <T extends { text: string }>(n: T) => ({ ...n, text: wording.now(n.text, lang, true) ?? n.text });
   const ui = (text: string) => wording.now(text, lang, true) ?? text;
   return {
-    ...view, feed, thinking: view.thinking || waiting, status: ui(view.status), ideas: view.ideas.map(ui), memories: view.memories.map(note), upcoming: view.upcoming.map(note),
+    ...view, feed, thinking: view.thinking || waiting, status: BY_HAND.test(view.status) ? view.status : ui(view.status), ideas: view.ideas.map(ui), memories: view.memories.map(note), upcoming: view.upcoming.map(note),
     locale: REGIONAL[lang].code,
   };
 }

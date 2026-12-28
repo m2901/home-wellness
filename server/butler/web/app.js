@@ -596,8 +596,8 @@ function Phone({ v, two, state: all, ask, inviteOut }) {
   const as = { as: v.me.id };
   return html`<${Lang.Provider} value=${v.me.lang}><div class=${`phone ${two ? 'two' : ''}`} lang=${LOCALE(v.me.lang)}>
     ${!v.me.loggedIn ? html`<${Login} ask=${ask}/>` : html`
-      <div class="head"><button class="who-am-i" aria-expanded=${tab === 'Activity'} aria-label=${`${state.helper}, ${w('{name}’s assistant', { name: v.me.name.split(' ')[0] })}. ${v.status}. ${w('See activity')}`} onClick=${() => setTab(tab === 'Activity' ? 'Aarohi' : 'Activity')}><${Aarohi} mood=${mood}/>
-        <span><b>${state.helper}</b><span>${w('{name}’s assistant', { name: v.me.name.split(' ')[0] })}</span><small class=${v.busy ? 'busy' : ''}>${v.status}</small><u>${w('See activity')}</u></span></button>
+      <div class="head"><button class="who-am-i" aria-expanded=${tab === 'Activity'} aria-label=${`${state.helper}, ${w('{name}’s assistant', { name: v.me.name.split(' ')[0] })}. ${w.any(v.status)}. ${w('See activity')}`} onClick=${() => setTab(tab === 'Activity' ? 'Aarohi' : 'Activity')}><${Aarohi} mood=${mood}/>
+        <span><b>${state.helper}</b><span>${w('{name}’s assistant', { name: v.me.name.split(' ')[0] })}</span><small class=${v.busy ? 'busy' : ''}>${w.any(v.status)}</small><u>${w('See activity')}</u></span></button>
         <select class="lang" aria-label=${w('Aarohi’s language')} value=${v.me.lang} onChange=${(e) => ask(post('lang', { ...as, lang: e.target.value }))}>${Object.entries(state.languages[v.me.lang] ? state.languages : { ...state.languages, [v.me.lang]: v.me.lang }).map(([id, name]) => html`<option value=${id}>${name}</option>`)}</select></div>
       ${v.invitations.map((i) => html`<div class="body" style="flex:none" key=${i.id}><div class="card"><h3>${w('{name} invites you to {home}', { name: i.by, home: i.name })}</h3>
         <small>${w('Aarohi will pass on questions from people in this home. What you send, and the main points from it, including about your health, go to the person who asked. You can always say no.')}</small>

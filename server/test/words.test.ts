@@ -35,7 +35,7 @@ test('every text on the phones has wording in every language', () => {
   const page = used(read('app.js'));
   assert.ok(page.length > 150, `only ${page.length} found`);
   const fromServer = [...Object.values(REPEATS), ...Object.values(GROUPS), ...Object.values(LABELS), ...Object.keys(RELATIONS), ...Object.values(RELATIONS).map((r) => r.category)];
-  const missing = [...page, ...fromServer, 'Family', 'Notes', 'Tracks', 'Vault', 'Call', 'Next', 'Skip', 'Every day'].flatMap((k) => LANGS.filter((l) => !WORDS[k]?.[l]?.trim()).map((l) => `${l}: ${k}`));
+  const missing = [...page, ...fromServer, 'Family', 'Notes', 'Tracks', 'Vault', 'Call', 'Next', 'Skip', 'Every day', 'All caught up', 'Waiting for you', 'Waiting for {name}', 'Working on your plan…', 'Thinking…'].flatMap((k) => LANGS.filter((l) => !WORDS[k]?.[l]?.trim()).map((l) => `${l}: ${k}`));
   assert.deepEqual(missing, []);
 });
 

@@ -18,7 +18,8 @@ go straight to the story. Your visit is private to you, but use made-up details.
 [![Watch the demo video: Papa's Tamil reply, shown to Madhav in English](docs/demo-video.png)](docs/aarohi-demo.mp4)
 
 [Play the video](docs/aarohi-demo.mp4). It is the real app running with Sarvam. The people and the call are pretend, all the voices are
-Sarvam Bulbul, and Papa's voice note was played into the recorder instead of spoken into a microphone.
+Sarvam Bulbul, and Papa's voice note was played into the recorder instead of spoken into a microphone. It was recorded on 26 December, before the
+tabs and buttons on Papa's phone were translated.
 
 ## Use it on two real phones
 
@@ -41,11 +42,10 @@ cp .env.example .env     # then put your SARVAM_API_KEY in it
 npm run butler           # open http://localhost:4300
 ```
 
-The product idea as a clickable web demo: two phones, each with its own animated assistant, Aarohi. In `server/`, run
-`npm run butler` and open http://localhost:4300. Press **Skip setup** to jump past onboarding, and **Next day** to see
-reminders. On your computer only you can open it, and it forgets everything when stopped. Calls are pretend unless you add a phone number.
+Only you can open it, on this computer, and it forgets everything when stopped. `npm run butler:free` runs without Sarvam at no cost: simple
+rules take over, as they do when Sarvam can't be reached.
 
-Put `SARVAM_API_KEY` in `server/.env` first. Sarvam does the understanding and the talking:
+## What Sarvam does
 
 | Sarvam product | What it does here |
 |---|---|
@@ -57,7 +57,9 @@ Put `SARVAM_API_KEY` in `server/.env` first. Sarvam does the understanding and t
 | Bulbul | Aarohi's voice, with a native voice for each language |
 | Sarvam Translate | Lets each person read, hear and answer in their own language: Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil or Telugu, besides Hinglish and English |
 
-Pick a story at the top:
+## The three demos
+
+Pick a story at the top. **Skip setup** jumps past onboarding, and **Next day** shows the reminders.
 
 - **Demo 1, Papa and Mummy**: a doctor's visit, finding a hospital, and the Legacy Vault.
 - **Demo 2, Husband and wife**: planning an anniversary dinner, and noticing when she has had a long day.
@@ -71,12 +73,14 @@ page doesn't mention something, such as whether it is quiet. That matching is do
 the page's own, not a judgement of quality. Some sites (Google Maps lists, Practo, Justdial) can't be read from a link: add a screenshot. Files go
 to Sarvam, which can keep them for up to 8 days, so don't add real medical papers.
 
+![Three restaurants for Madhav to approve: North Indian first, places that list Chinese left out, paid listings marked](docs/restaurants.png)
+
 ### Are we really calling more?
 
 In the Family tab, choose how often you want to call each person. Aarohi shows the last call and the last 7 days, and suggests a call
 when you fall behind, once a day at most. She never places it. Calls in the demo are pretend, and so are the earlier ones that **Skip setup** fills in.
 
-![Call goals for Papa and Mummy, with progress](docs/call-goal.png)
+![Call goals for Papa and Mummy on Madhav's phone, and the same tab in Tamil on Papa's](docs/call-goal.png)
 
 ### See what she is doing
 
@@ -133,7 +137,21 @@ person by person which groups they may see and whether they may open documents.
 
 This is a demo without real logins or encryption, so use only made-up papers.
 
-If Sarvam can't be reached, simple rules take over. `npm run butler:free` runs without Sarvam at no cost.
+## Not checked yet
+
+- The two-phone flow was tested in desktop browsers and in Safari's engine at iPhone size, not on real phones. The microphone, the dialler
+  and WhatsApp still need a real one.
+- Native speakers haven't read the translations.
+
+## Check it
+
+```sh
+cd server && npm test && npm run typecheck
+```
+
+## Where things are
+
+In `server/`:
 
 - `butler/world.ts`: everything Aarohi does. The only part that sends anything to anyone.
 - `butler/memory.ts`: the search half of RAG for when Sarvam's embeddings are off (word and concept matching). Aarohi searches only its
@@ -146,122 +164,9 @@ If Sarvam can't be reached, simple rules take over. `npm run butler:free` runs w
 - `butler/vault.ts`: the Legacy Vault's records, permissions and history.
 - `butler/tracks.ts`: turns a spoken reminder into a person, subject, date and repeat, to check before saving.
 - `butler/topics.ts`: topics and questions. Edit them here.
+- `butler/places.ts`: matches places on a page with what someone wants to eat, or doesn't.
+- `butler/languages.ts` and `butler/web/words.json`: the languages, and the wording of the screens.
+- `butler/sound.ts`: serves voice notes in parts, which iPhones need.
+- `butler/web/`: the page itself.
 
-It is separate from the mobile app and its database.
-
-## The earlier phone app
-
-Aarohi grew out of this app, which is also in the repository.
-
-Phone app (iOS and Android) for keeping the people in your life together in shared Homes.
-Family members have a short daily voice chat in Hindi or Hinglish. Their relative sees the news from it, and a
-suggestion to call when something deserves one. The app never places a call by itself.
-
-- `mobile/`: React Native app (Expo SDK 58, TypeScript). Screens are in `mobile/src/app/`.
-- `server/`: API (Hono, SQLite). Rules are in `server/src/app.ts`, tables in `server/src/migrations.ts`.
-- `server/src/conversation/`: conversation engine: database tables, relationships,
-  the question bank, the answer analyser, the question selector,
-  the seriousness evaluator and the Conversation Manager. Edit questions in `questions.ts`, then restart the server.
-
-### Run it
-
-Needs Node 24 or newer (`brew install node@24`).
-
-```sh
-cd server && npm install && npm run dev     # terminal 1, port 4000
-cd mobile && npm install && npm start       # terminal 2
-```
-
-Scan the QR code with Expo Go on a phone on the same Wi-Fi, or press `w` for a browser preview.
-To use an API elsewhere, set `EXPO_PUBLIC_API_URL`.
-
-No text messages are sent in development: the login code appears in the app. Anyone who can
-reach the development server can log in as anyone, so keep it on a trusted network. The server
-refuses to start with `NODE_ENV=production` until a real SMS provider is connected.
-
-The app has two tabs. **Today** shows call suggestions, invitations, your chats and news about your people.
-**Homes** is where you add people.
-
-## See both sides at once
-
-With your keys in `server/.env`, run `npm run demo` in `server/` and open http://localhost:4200. It shows the real app
-on two phones, a mother's and her daughter's, so you can answer on one and watch the other. It has no daily limits,
-only accepts connections from this computer and forgets everything when stopped. What you say goes to Groq and Sarvam,
-so don't use real people's health details.
-
-## Check it
-
-```sh
-cd server && npm test && npm run typecheck
-cd mobile && npx tsc --noEmit && npx expo lint
-```
-
-`server/samples/conversations.ts` holds sample conversations and what should come out of each. The tests play them with
-scripted replies. After changing a prompt or the model, run `npm run check-live` in `server/` to play them with the
-real LLM. It uses about 16 Groq requests, plus retries, and takes a few minutes on a free account.
-
-## Try the answer analyser
-
-Tests use mocked replies. To send sample Hindi and Hinglish answers to Groq, copy `server/.env.example`
-to `server/.env`, add your key, then run `npm run try-analyser` in `server/`. What you send goes to Groq,
-so don't use real people's health details.
-
-## Look inside the conversation engine
-
-With your Groq key in `server/.env`, run `npm run playground` in `server/` and open http://localhost:4100.
-You play the family member. Add `SARVAM_API_KEY` too to answer by voice (up to 30 seconds) and hear the questions. It only accepts connections from this computer and forgets everything when stopped.
-
-## What the LLM may do
-
-This is about the mobile app's conversation engine. The web demo's agent has tools, described above.
-
-The LLM is an internal service that takes text and returns JSON. It never talks to anyone, sends a message
-or starts a conversation, and it is given no tools.
-
-- It analyses transcripts, extracts facts, reports seriousness signals, and picks the most natural
-  next question from a list the code allows. If none fits, it may draft one, up to three per conversation.
-- Code sets the seriousness level (low, medium, high) from those signals and a list of emergency words that
-  works even when the LLM is down. Medium and high create a call recommendation. Nothing ever places a call.
-- Questions about health, emergencies and distress are chosen by code, never by the LLM.
-- Code validates everything it returns. A drafted question that breaks a rule is discarded.
-- The Conversation Manager is the only part that starts conversations and delivers messages. It
-  passes the approved text to text-to-speech, which reads exactly that text. Questions from the bank are read
-  from their Hindi wording, because speech is clearest from Devanagari.
-
-`server/test/llm-boundary.test.ts` enforces this.
-
-## Conversation API
-
-Keys go in `server/.env`. Without `GROQ_API_KEY` these routes are off; without `SARVAM_API_KEY` chats are text only.
-All need a login. Languages are `hi` (Hindi) and `hi-Latn` (Hinglish).
-
-For the family member:
-
-| Route | Purpose |
-|---|---|
-| `GET /chats` | Relatives whose agents can talk to me |
-| `GET`, `POST`, `DELETE /chats/:id/notice` | Read, accept (`{version}`) or withdraw from the sharing notice |
-| `POST /chats/:id/start` | Start today's chat or resume an open one (`{language}`) |
-| `GET /conversations/:id` | The chat so far, including my own words |
-| `POST /conversations/:id/answers` | Answer in text (`{text, clientId}`) |
-| `POST /conversations/:id/voice-answers?clientId=` | Answer by voice: the recording is the body. Don't send silence |
-| `POST /conversations/:id/retry` | Try again when `needsRetry` is true |
-| `GET /conversations/:id/messages/:messageId/audio` | Hear a question |
-
-For the user:
-
-| Route | Purpose |
-|---|---|
-| `GET /circle`, `GET /circle/:id` | People, then one person's facts and chat history. Never transcripts |
-| `GET /call-suggestions`, `POST /call-suggestions/:id` | Open suggestions; close one (`{status: "done" or "dismissed"}`) |
-
-`clientId` is any unique id made by the app for each answer. Sending the same one again is safe.
-Each family member gets at most one chat per relative and two in total per day (India time).
-
-## Rules
-
-- People are matched to invitations by phone number, so you can invite someone who has no account yet.
-- Only people who accepted can open a Home. Any of them can add more people.
-- Relationship and category are from the inviter's point of view ("Asha's father").
-- Dates can be edited by the person, whoever added them, or the Home's creator. The year is optional.
-- Someone who declined can be invited again. There is no limit on Home size.
+Aarohi grew out of a phone app, which is also in this repository but separate from the web demo: [the earlier phone app](docs/earlier-app.md).
